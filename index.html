@@ -1,0 +1,2213 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChefNote AI — YouTube 食譜資訊圖表生成器 (NotebookLM 風格)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans TC"', 'sans-serif'],
+            serif: ['"Noto Serif TC"', 'serif'],
+          },
+          colors: {
+            cream: {
+              50: '#FDFBF7',
+              100: '#F8F4EC',
+              200: '#EFE8DA',
+              300: '#E2D6C1',
+            },
+            terracotta: {
+              50: '#FDF4F1',
+              100: '#FCE6DF',
+              500: '#D96B43',
+              600: '#C2552F',
+              700: '#9E4122',
+            },
+            sage: {
+              50: '#F3F7F4',
+              100: '#E2ECE5',
+              600: '#4A7C59',
+              700: '#386144',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* 自訂捲軸與微動畫 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(156, 163, 175, 0.4);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(156, 163, 175, 0.7);
+    }
+
+    @keyframes pulse-soft {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+    .animate-pulse-soft {
+      animation: pulse-soft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    /* 專屬 A4 列印 / PDF 匯出樣式 */
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 10mm;
+      }
+      body {
+        background: #FFFFFF !important;
+        color: #1C1917 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      #app-layout {
+        display: block !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        max-width: 100% !important;
+      }
+      #infographic-wrapper {
+        width: 100% !important;
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      #infographic-canvas {
+        box-shadow: none !important;
+        border: 1px solid #E7E5E4 !important;
+        border-radius: 12px !important;
+        background: #FDFBF7 !important;
+        color: #1C1917 !important;
+        padding: 16px !important;
+      }
+      .print-break-inside-avoid {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      /* 確保深色模式下按列印仍輸出溫暖明亮的廚房紙張質感 */
+      .dark #infographic-canvas,
+      .dark #infographic-canvas * {
+        color-scheme: light;
+      }
+    }
+  </style>
+</head>
+<body class="bg-cream-50 text-stone-800 dark:bg-stone-950 dark:text-stone-100 transition-colors duration-300 min-h-screen flex flex-col">
+
+  <!-- 全域訊息提示框 (取代 alert) -->
+  <div id="toast-container" class="no-print fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- 1. Top Bar: API Key 與額度管理 -->
+  <header class="no-print sticky top-0 z-40 bg-white/90 dark:bg-stone-900/90 backdrop-blur-md border-b border-cream-200 dark:border-stone-800 shadow-sm">
+    <div class="max-w-[1600px] mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <!-- 品牌識別 -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-terracotta-500 to-amber-600 flex items-center justify-center text-white shadow-md shadow-terracotta-500/20">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 13.87A4 4 0 0 1 7.41 6a5.11 5.11 0 0 1 1.05-1.54 5 5 0 0 1 7.08 0A5.11 5.11 0 0 1 16.59 6 4 4 0 0 1 18 13.87V21H6Z"/>
+            <line x1="6" y1="17" x2="18" y2="17"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-serif font-bold text-base sm:text-lg tracking-tight text-stone-900 dark:text-white">ChefNote AI</h1>
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-terracotta-100 text-terracotta-700 dark:bg-terracotta-500/20 dark:text-terracotta-300">NotebookLM 風格</span>
+          </div>
+          <p class="text-[11px] text-stone-500 dark:text-stone-400 hidden sm:block">YouTube 料理影片 → 視覺化食譜資訊圖表</p>
+        </div>
+      </div>
+
+      <!-- API Key 控制區 & 模型選擇 -->
+      <div class="flex flex-wrap items-center gap-2 flex-1 justify-end">
+        <!-- 模型選擇器 -->
+        <div class="flex items-center bg-cream-100 dark:bg-stone-800 rounded-xl p-1 border border-cream-200 dark:border-stone-700">
+          <label for="model-select" class="sr-only">Gemini 模型</label>
+          <select id="model-select" onchange="updateModelSelection()" class="bg-transparent text-xs font-medium px-2 py-1 rounded-lg text-stone-700 dark:text-stone-200 focus:outline-none cursor-pointer">
+            <option value="gemini-3.5-flash-lite" selected>⚡ gemini-3.5-flash-lite (省額度推薦)</option>
+            <option value="gemini-3.5-flash">🧠 gemini-3.5-flash (進階多模態)</option>
+          </select>
+        </div>
+
+        <!-- API Key 輸入框 -->
+        <div class="flex items-center bg-cream-100 dark:bg-stone-800 rounded-xl border border-cream-200 dark:border-stone-700 px-2.5 py-1 w-full sm:w-auto max-w-xs">
+          <svg class="w-4 h-4 text-stone-400 mr-1.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+          </svg>
+          <input id="api-key-input" type="password" placeholder="貼上 Gemini API Key..." class="bg-transparent text-xs w-full sm:w-40 text-stone-800 dark:text-stone-100 placeholder-stone-400 focus:outline-none" oninput="saveApiKeyToLocal()" />
+          <button type="button" onclick="toggleApiKeyVisibility()" title="顯示/隱藏 API Key" class="p-1 text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 transition">
+            <svg id="eye-icon" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+            </svg>
+          </button>
+          <button type="button" id="test-api-btn" onclick="testGeminiConnection()" class="ml-1 px-2 py-0.5 text-[11px] font-semibold rounded-lg bg-white dark:bg-stone-700 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-600 hover:bg-terracotta-500 hover:text-white hover:border-terracotta-500 transition shrink-0">
+            測試連線
+          </button>
+        </div>
+
+        <!-- Token 與費用即時估算器 -->
+        <div class="flex items-center gap-2 bg-sage-50 dark:bg-stone-800/90 border border-sage-100 dark:border-stone-700 rounded-xl px-3 py-1.5 text-[11px]">
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-sage-600 animate-pulse"></span>
+            <span class="text-stone-500 dark:text-stone-400">本次:</span>
+            <span id="last-tokens-display" class="font-mono font-semibold text-stone-800 dark:text-stone-200">0 tok</span>
+          </div>
+          <span class="text-stone-300 dark:text-stone-600">|</span>
+          <div class="flex items-center gap-1.5" title="累計 Input + Output Tokens 與預估費用 (USD 1 : TWD 32.5)">
+            <span class="text-stone-500 dark:text-stone-400">累計:</span>
+            <span id="total-tokens-display" class="font-mono font-semibold text-stone-800 dark:text-stone-200">0 tok</span>
+            <span id="total-cost-display" class="font-mono font-bold text-sage-700 dark:text-emerald-400 bg-white dark:bg-stone-900 px-1.5 py-0.5 rounded-md border border-sage-100 dark:border-stone-700">$0.0000 (NT$0.00)</span>
+            <button type="button" onclick="resetTokenUsage()" title="歸零累計統計" class="text-stone-400 hover:text-rose-500 transition ml-0.5">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 主題切換 (溫暖米白 / 深色質感) -->
+        <button type="button" onclick="toggleTheme()" title="切換溫暖廚房米白 / 深色質感模式" class="p-2 rounded-xl bg-cream-100 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-cream-200 dark:hover:bg-stone-700 transition">
+          <svg id="theme-icon-sun" class="w-4 h-4 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg id="theme-icon-moon" class="w-4 h-4 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主工作區容器 -->
+  <main id="app-layout" class="flex-1 max-w-[1600px] w-full mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+    <!-- 2. 左側控制面板：YouTube 影片解析與輸入區 + 食譜庫 -->
+    <aside class="no-print lg:col-span-4 xl:col-span-4 flex flex-col gap-5 lg:sticky lg:top-20">
+      
+      <!-- YouTube 來源解析卡片 -->
+      <section class="bg-white dark:bg-stone-900 rounded-2xl border border-cream-200 dark:border-stone-800 shadow-sm p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-bold text-sm uppercase tracking-wider text-stone-700 dark:text-stone-200 flex items-center gap-2">
+            <span class="w-6 h-6 rounded-lg bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
+            </span>
+            1. 來源影片與解析模式
+          </h2>
+          <span class="text-[11px] text-stone-400">支援 YT 網址 / 字幕備援</span>
+        </div>
+
+        <!-- YouTube URL 輸入框 -->
+        <div class="space-y-2 mb-4">
+          <label for="yt-url-input" class="block text-xs font-medium text-stone-600 dark:text-stone-400">YouTube 料理影片網址</label>
+          <div class="flex gap-2">
+            <input id="yt-url-input" type="url" placeholder="https://www.youtube.com/watch?v=..." class="flex-1 bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2 text-xs text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-terracotta-500" oninput="handleYoutubeUrlChange()" />
+            <button type="button" onclick="clearYoutubeInput()" class="px-2.5 py-2 rounded-xl bg-cream-100 dark:bg-stone-800 text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 text-xs transition" title="清除">
+              清除
+            </button>
+          </div>
+        </div>
+
+        <!-- 影片縮圖 / 嵌入式播放器區 -->
+        <div id="yt-player-container" class="mb-4 rounded-xl overflow-hidden border border-cream-200 dark:border-stone-700 bg-stone-950 aspect-video relative group">
+          <!-- 預設空狀態 -->
+          <div id="yt-empty-placeholder" class="w-full h-full flex flex-col items-center justify-center text-stone-400 p-4 text-center bg-gradient-to-br from-stone-900 to-stone-950">
+            <svg class="w-10 h-10 mb-2 text-stone-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 15 12 10 15 10 9"/>
+            </svg>
+            <p class="text-xs font-medium text-stone-300">貼上 YouTube 連結即時預覽</p>
+            <p class="text-[11px] text-stone-500 mt-0.5">生成後點擊資訊圖表時間標籤可直接跳轉片段</p>
+          </div>
+          <!-- 縮圖預覽層 -->
+          <div id="yt-thumbnail-preview" class="hidden w-full h-full relative cursor-pointer" onclick="activateYoutubeEmbed()">
+            <img id="yt-thumb-img" src="" alt="YouTube 影片縮圖" class="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition" />
+            <div class="absolute inset-0 bg-black/30 flex items-center justify-center group-hover:bg-black/20 transition">
+              <div class="w-12 h-12 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-lg transform group-hover:scale-110 transition">
+                <svg class="w-5 h-5 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              </div>
+            </div>
+            <span class="absolute bottom-2 right-2 bg-black/75 text-white text-[10px] px-2 py-0.5 rounded-md">點擊載入播放器</span>
+          </div>
+          <!-- Iframe 播放器 -->
+          <div id="yt-iframe-wrapper" class="hidden w-full h-full"></div>
+        </div>
+
+        <!-- 解析模式切換 Tabs -->
+        <div class="mb-3">
+          <div class="grid grid-cols-2 gap-1.5 bg-cream-100 dark:bg-stone-800 p-1 rounded-xl border border-cream-200 dark:border-stone-700">
+            <button type="button" id="mode-a-btn" onclick="switchParseMode('A')" class="py-1.5 px-2 rounded-lg text-xs font-semibold transition bg-white dark:bg-stone-700 text-terracotta-700 dark:text-terracotta-300 shadow-sm">
+              模式 A：直傳 YT 網址
+            </button>
+            <button type="button" id="mode-b-btn" onclick="switchParseMode('B')" class="py-1.5 px-2 rounded-lg text-xs font-medium transition text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200">
+              模式 B：貼上字幕/說明
+            </button>
+          </div>
+        </div>
+
+        <!-- 模式 A 說明 -->
+        <div id="mode-a-panel" class="mb-4 p-3 rounded-xl bg-terracotta-50/70 dark:bg-terracotta-500/10 border border-terracotta-100 dark:border-terracotta-500/20 text-xs text-stone-700 dark:text-stone-300 space-y-1">
+          <p class="font-semibold text-terracotta-700 dark:text-terracotta-300 flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            Gemini 原生多模態影片解析
+          </p>
+          <p class="text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
+            直接將公開 YouTube URL 傳入 Gemini API，自動讀取畫面中的食材份量字幕、火候狀態與烹飪時間點。若遇私人/版權限制影片，請切換至「模式 B」。
+          </p>
+        </div>
+
+        <!-- 模式 B 文字輸入區 -->
+        <div id="mode-b-panel" class="hidden mb-4 space-y-2">
+          <label for="transcript-input" class="block text-xs font-medium text-stone-600 dark:text-stone-400">
+            貼上影片說明欄食譜、CC 字幕或口述逐字稿
+          </label>
+          <textarea id="transcript-input" rows="5" placeholder="例如：&#10;去骨雞腿肉 600g、老薑 15片、蒜頭 12顆、九層塔 1大碗&#10;調味料：黑麻油 3大匙、醬油 3大匙、米酒 4大匙、冰糖 1.5大匙..." class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl p-3 text-xs text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-terracotta-500"></textarea>
+        </div>
+
+        <!-- 額外補充指令 (選填) -->
+        <div class="mb-4">
+          <label for="extra-notes-input" class="block text-[11px] font-medium text-stone-500 dark:text-stone-400 mb-1">補充備註 (選填，例如：換算成 4 人份 / 標註減糖建議)</label>
+          <input id="extra-notes-input" type="text" placeholder="預設：100% 忠實保留原影片精確份量與比例" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-1.5 text-xs text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-terracotta-500" />
+        </div>
+
+        <!-- 生成按鈕 -->
+        <button type="button" id="generate-btn" onclick="generateRecipeInfographic()" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-terracotta-500 to-amber-600 hover:from-terracotta-600 hover:to-amber-700 text-white font-bold text-sm shadow-md shadow-terracotta-500/20 flex items-center justify-center gap-2 transition transform active:scale-[0.99] cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+          <span>生成並自動分類儲存至雲端</span>
+        </button>
+
+        <!-- 自動分類儲存開關提示 -->
+        <div class="mt-2.5 flex items-center justify-between px-1 text-[11px] text-stone-500 dark:text-stone-400">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input id="auto-save-checkbox" type="checkbox" checked onchange="toggleAutoSaveSetting()" class="rounded border-stone-300 text-sage-600 focus:ring-sage-500 cursor-pointer" />
+            <span>辨識完成後自動依料理類型存至雲端</span>
+          </label>
+          <span id="auto-save-status-tag" class="font-semibold text-sage-700 dark:text-emerald-400">已開啟</span>
+        </div>
+      </section>
+
+      <!-- 4. 我的雲端食譜庫 -->
+      <section class="bg-white dark:bg-stone-900 rounded-2xl border border-cream-200 dark:border-stone-800 shadow-sm p-5">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="font-bold text-sm uppercase tracking-wider text-stone-700 dark:text-stone-200 flex items-center gap-2">
+            <span class="w-6 h-6 rounded-lg bg-sage-100 dark:bg-sage-600/20 text-sage-700 dark:text-emerald-400 flex items-center justify-center">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+            </span>
+            2. 我的雲端食譜庫
+          </h2>
+          <button type="button" onclick="loadSampleRecipe()" class="text-[11px] font-semibold text-terracotta-600 dark:text-terracotta-400 hover:underline">
+            載入內建範例
+          </button>
+        </div>
+
+        <!-- 雲端同步狀態與完整使用者識別碼 -->
+        <div class="mb-3 px-2.5 py-1.5 rounded-xl bg-sage-50/80 dark:bg-stone-800/80 border border-sage-100 dark:border-stone-700 flex flex-col gap-0.5 text-[10px]">
+          <div class="flex items-center justify-between">
+            <span id="cloud-sync-status" class="font-semibold text-sage-700 dark:text-emerald-400 flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> 正在連線至雲端資料庫...
+            </span>
+          </div>
+          <div class="text-stone-400 font-mono break-all">
+            雲端帳號 ID：<span id="cloud-user-id-display" class="text-stone-600 dark:text-stone-300 select-all">驗證中...</span>
+          </div>
+        </div>
+
+        <!-- 分類篩選膠囊列 -->
+        <div id="library-category-filters" class="flex items-center gap-1.5 overflow-x-auto pb-2 mb-2.5 text-[11px]">
+          <!-- 由 JS 動態渲染分類按鈕 -->
+        </div>
+
+        <div id="saved-recipes-list" class="space-y-2 max-h-64 overflow-y-auto pr-1">
+          <!-- 由 JS 動態渲染雲端食譜 -->
+        </div>
+      </section>
+    </aside>
+
+    <!-- 3. 右側主視覺區：NotebookLM 風格資訊圖表畫布 -->
+    <div id="infographic-wrapper" class="lg:col-span-8 xl:col-span-8 flex flex-col gap-4">
+      
+      <!-- 畫布頂部操作工具列 -->
+      <div class="no-print flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-stone-900 px-4 py-2.5 rounded-2xl border border-cream-200 dark:border-stone-800 shadow-sm">
+        <div class="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+          <span id="canvas-badge-status" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+            ✨ 內建精選範例預覽
+          </span>
+          <span class="hidden sm:inline">點擊步驟時間標籤可跳轉影片畫面</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="openEditRecipeModal()" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+            <span>編輯食譜</span>
+          </button>
+
+          <button type="button" onclick="openSaveCategoryModal()" class="px-3 py-1.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <span>更改分類 / 另存</span>
+          </button>
+
+          <button type="button" onclick="copyRecipeMarkdown()" class="px-3 py-1.5 rounded-xl bg-cream-100 dark:bg-stone-800 hover:bg-cream-200 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 border border-cream-200 dark:border-stone-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>複製純文字</span>
+          </button>
+
+          <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-xl bg-stone-800 dark:bg-stone-100 hover:bg-stone-900 dark:hover:bg-white text-white dark:text-stone-900 text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            <span>A4 列印 / 匯出 PDF</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Loading 骨架遮罩 (生成中顯示) -->
+      <div id="loading-overlay" class="hidden bg-white dark:bg-stone-900 rounded-3xl border border-cream-200 dark:border-stone-800 p-10 text-center shadow-lg">
+        <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-terracotta-100 dark:bg-terracotta-500/20 text-terracotta-600 dark:text-terracotta-400 flex items-center justify-center animate-bounce">
+          <svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+        </div>
+        <h3 class="font-serif font-bold text-xl text-stone-900 dark:text-white mb-2">Gemini 正在解析影片與繪製食譜圖表...</h3>
+        <p id="loading-status-text" class="text-xs text-stone-500 dark:text-stone-400 max-w-md mx-auto leading-relaxed">
+          正在精確擷取食材克數比例、拆解烹飪火候時間軸與五味風味平衡數據，請稍候約 5～15 秒。
+        </p>
+        <div class="mt-6 max-w-xs mx-auto h-2 bg-cream-200 dark:bg-stone-800 rounded-full overflow-hidden">
+          <div class="h-full bg-gradient-to-r from-terracotta-500 to-amber-500 w-2/3 rounded-full animate-pulse-soft"></div>
+        </div>
+      </div>
+
+      <!-- NotebookLM 風格資訊圖表本體 (Bento Grid 網格佈局) -->
+      <article id="infographic-canvas" class="bg-cream-50 dark:bg-stone-900 rounded-3xl border border-cream-300/80 dark:border-stone-800 shadow-xl p-5 sm:p-8 transition-all">
+        <!-- 由 JS 動態渲染完整資訊圖表內容 -->
+      </article>
+
+    </div>
+  </main>
+
+  <!-- 5. 分類儲存彈窗 (Save & Categorize Modal) -->
+  <div id="save-category-modal" class="no-print hidden fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-stone-900 rounded-3xl border border-cream-200 dark:border-stone-700 shadow-2xl max-w-md w-full p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-cream-200 dark:border-stone-800 pb-3">
+        <h3 class="font-serif font-bold text-lg text-stone-900 dark:text-white flex items-center gap-2">
+          <span>☁️</span> 分類儲存至雲端食譜庫
+        </h3>
+        <button type="button" onclick="closeSaveCategoryModal()" class="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 font-bold text-sm">✕</button>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label for="save-recipe-title-input" class="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">食譜名稱</label>
+          <input id="save-recipe-title-input" type="text" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2 text-sm font-bold text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-sage-600" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1.5">選擇食譜分類</label>
+          <div id="save-category-presets" class="flex flex-wrap gap-1.5 mb-2.5">
+            <!-- 由 JS 渲染預設分類按鈕 -->
+          </div>
+          <input id="save-recipe-category-input" type="text" placeholder="或直接輸入自訂分類名稱（例如：減脂餐、氣炸鍋）" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2 text-xs text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-sage-600" />
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-cream-200 dark:border-stone-800">
+        <button type="button" onclick="closeSaveCategoryModal()" class="px-4 py-2 rounded-xl bg-cream-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 text-xs font-semibold hover:bg-cream-200 transition">
+          取消
+        </button>
+        <button type="button" onclick="confirmSaveWithCategory()" class="px-4 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-bold shadow-sm transition">
+          確認存至雲端
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. 全功能食譜編輯器彈窗 (Edit Recipe Modal) -->
+  <div id="edit-recipe-modal" class="no-print hidden fixed inset-0 z-50 bg-stone-950/65 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-white dark:bg-stone-900 rounded-3xl border border-cream-200 dark:border-stone-700 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+      <!-- 編輯器頂部標題與分頁 -->
+      <div class="px-5 py-4 bg-cream-50 dark:bg-stone-800/90 border-b border-cream-200 dark:border-stone-700 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 class="font-serif font-bold text-lg text-stone-900 dark:text-white flex items-center gap-2">
+            <span>✏️</span> 編輯食譜資訊圖表內容
+          </h3>
+          <p class="text-[11px] text-stone-500 dark:text-stone-400">可自由微調分類、食材克數比例、步驟說明、時間點與五味雷達數值</p>
+        </div>
+        <button type="button" onclick="closeEditRecipeModal()" class="w-8 h-8 rounded-xl bg-white dark:bg-stone-700 border border-cream-200 dark:border-stone-600 text-stone-500 hover:text-stone-900 dark:hover:text-white font-bold text-sm flex items-center justify-center">✕</button>
+      </div>
+
+      <!-- 編輯分頁切換列 -->
+      <div class="px-5 pt-3 bg-white dark:bg-stone-900 border-b border-cream-200 dark:border-stone-800 flex gap-2 overflow-x-auto text-xs">
+        <button type="button" data-edit-tab="basic" onclick="switchEditTab('basic')" class="edit-tab-btn px-3.5 py-2 font-bold border-b-2 border-terracotta-500 text-terracotta-600 dark:text-terracotta-400 whitespace-nowrap">
+          1. 基本資訊與分類
+        </button>
+        <button type="button" data-edit-tab="ingredients" onclick="switchEditTab('ingredients')" class="edit-tab-btn px-3.5 py-2 font-medium border-b-2 border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 whitespace-nowrap">
+          2. 食材與調味比例
+        </button>
+        <button type="button" data-edit-tab="steps" onclick="switchEditTab('steps')" class="edit-tab-btn px-3.5 py-2 font-medium border-b-2 border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 whitespace-nowrap">
+          3. 烹飪步驟流程
+        </button>
+        <button type="button" data-edit-tab="flavor" onclick="switchEditTab('flavor')" class="edit-tab-btn px-3.5 py-2 font-medium border-b-2 border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 whitespace-nowrap">
+          4. 五味圖譜與秘訣
+        </button>
+      </div>
+
+      <!-- 編輯表單捲動內容區 -->
+      <div id="edit-modal-body" class="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+        <!-- 分頁 1：基本資訊與分類 -->
+        <div id="edit-tab-basic" class="edit-tab-panel space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">菜餚主標題</label>
+              <input id="edit-title" type="text" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2 text-sm font-bold" />
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">食譜分類</label>
+              <div class="flex gap-2">
+                <select id="edit-category-select" onchange="document.getElementById('edit-category').value = this.value" class="bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-2.5 py-2 text-xs">
+                  <option value="家常熱炒">家常熱炒</option>
+                  <option value="湯品燉煮">湯品燉煮</option>
+                  <option value="麵飯主食">麵飯主食</option>
+                  <option value="異國料理">異國料理</option>
+                  <option value="烘焙甜點">烘焙甜點</option>
+                  <option value="健康輕食">健康輕食</option>
+                  <option value="其他料理">其他料理</option>
+                </select>
+                <input id="edit-category" type="text" placeholder="或自訂分類" class="flex-1 bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2 text-xs" />
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">副標題 / 核心特色</label>
+            <input id="edit-subtitle" type="text" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2" />
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">總料理時間</label>
+              <input id="edit-cookTime" type="text" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">食譜份量</label>
+              <input id="edit-servings" type="text" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">操作難度</label>
+              <input id="edit-difficulty" type="text" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">火候節奏</label>
+              <input id="edit-heatLevel" type="text" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-stone-600 dark:text-stone-300 mb-1">核心風味關鍵摘要</label>
+            <textarea id="edit-coreFlavorSummary" rows="3" class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl p-3 leading-relaxed"></textarea>
+          </div>
+        </div>
+
+        <!-- 分頁 2：食材與調味比例 -->
+        <div id="edit-tab-ingredients" class="edit-tab-panel hidden space-y-5">
+          <div id="edit-ingredients-container" class="space-y-5">
+            <!-- 由 JS 動態生成三組食材編輯清單 -->
+          </div>
+        </div>
+
+        <!-- 分頁 3：烹飪步驟流程 -->
+        <div id="edit-tab-steps" class="edit-tab-panel hidden space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-stone-700 dark:text-stone-200">調整步驟順序、說明文字、火候與影片時間標籤</span>
+            <button type="button" onclick="addEditStepRow()" class="px-3 py-1.5 rounded-xl bg-terracotta-500 hover:bg-terracotta-600 text-white font-semibold">
+              + 新增步驟
+            </button>
+          </div>
+          <div id="edit-steps-container" class="space-y-3">
+            <!-- 由 JS 動態生成步驟編輯卡片 -->
+          </div>
+        </div>
+
+        <!-- 分頁 4：五味圖譜與主廚秘訣 -->
+        <div id="edit-tab-flavor" class="edit-tab-panel hidden space-y-5">
+          <div class="p-4 rounded-2xl bg-cream-50 dark:bg-stone-800/80 border border-cream-200 dark:border-stone-700 space-y-3">
+            <h4 class="font-bold text-sm text-stone-800 dark:text-stone-100">📊 五味風味平衡數值 (0 ~ 100%)</h4>
+            <div id="edit-flavor-sliders" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <!-- 由 JS 動態生成五味滑桿 -->
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h4 class="font-bold text-sm text-stone-800 dark:text-stone-100">💡 主廚關鍵筆記與防失敗秘訣</h4>
+              <button type="button" onclick="addEditTipRow()" class="px-3 py-1.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-semibold">
+                + 新增秘訣
+              </button>
+            </div>
+            <div id="edit-tips-container" class="space-y-2">
+              <!-- 由 JS 動態生成秘訣列表 -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 編輯器底部儲存列 -->
+      <div class="px-5 py-3.5 bg-cream-50 dark:bg-stone-800/90 border-t border-cream-200 dark:border-stone-700 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-[11px] text-stone-500 dark:text-stone-400">修改後可即時更新資訊圖表，並同步存回雲端食譜庫</span>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="closeEditRecipeModal()" class="px-4 py-2 rounded-xl bg-white dark:bg-stone-700 border border-cream-200 dark:border-stone-600 text-stone-600 dark:text-stone-200 text-xs font-semibold hover:bg-cream-100 transition">
+            取消
+          </button>
+          <button type="button" onclick="applyEditedRecipe(false)" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-sm transition">
+            僅更新畫面預覽
+          </button>
+          <button type="button" onclick="applyEditedRecipe(true)" class="px-4 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-bold shadow-sm transition">
+            儲存並同步至雲端
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // =========================================================================
+    // 1. 全域狀態、雲端資料庫與常數設定
+    // =========================================================================
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+
+    let db = null;
+    let auth = null;
+    let currentUser = null;
+    let unsubscribeRecipes = null;
+
+    // Gemini 定價參考 (USD per 1M tokens) 與匯率
+    const PRICING_PER_MILLION = {
+      'gemini-3.5-flash-lite': { input: 0.10, output: 0.40 },
+      'gemini-3.5-flash': { input: 0.30, output: 2.50 }
+    };
+    const USD_TO_TWD = 32.5;
+    const DEFAULT_CATEGORIES = ['家常熱炒', '湯品燉煮', '麵飯主食', '異國料理', '烘焙甜點', '健康輕食', '其他料理'];
+
+    let currentParseMode = 'A'; // 'A' = YouTube URL, 'B' = 字幕/說明欄文字
+    let currentRecipeData = null;
+    let currentVideoId = '';
+    let activeCategoryFilter = '全部';
+    let savedRecipesCache = []; // 雲端即時同步的食譜清單快取
+    let isAutoSaveEnabledState = true;
+    let tokenStats = {
+      lastTokens: 0,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      totalCostUsd: 0
+    };
+
+    // 內建精選範例食譜資料
+    const SAMPLE_RECIPE = {
+      id: 'sample-three-cup-chicken',
+      title: '台式經典塔香三杯雞',
+      category: '家常熱炒',
+      subtitle: '1:1:1 黃金麻油醬香比例 • 鑄鐵鍋焦香收汁版',
+      cookTime: '22 分鐘',
+      servings: '2～3 人份',
+      difficulty: '中等火候',
+      heatLevel: '小火煸薑 → 大火快炒收汁',
+      coreFlavorSummary: '以黑麻油低溫慢煸老薑至捲曲焦香為基底，結合醬油、米酒與冰糖的 1:1:1 經典比例，大火收汁讓醬色緊緊包裹彈嫩雞腿肉，起鍋前拌入九層塔釋放濃郁草本香氣。',
+      ingredients: {
+        main: [
+          { name: '去骨仿土雞腿肉', amount: '600 g', note: '切約 3.5cm 適口塊狀，擦乾表面水分' }
+        ],
+        aromatics: [
+          { name: '帶皮老薑', amount: '15 片', note: '切約 0.2cm 薄片，越薄越易煸出香氣' },
+          { name: '完整蒜頭', amount: '12 顆', note: '去膜保留整顆，久煮綿密不碎爛' },
+          { name: '新鮮九層塔葉', amount: '1 大碗 (約 40g)', note: '只取嫩葉與嫩梗，洗淨徹底瀝乾' },
+          { name: '紅辣椒', amount: '1 根', note: '斜切片，增色提香（不吃辣可去籽）' }
+        ],
+        sauce: [
+          { name: '純黑麻油', amount: '3 大匙 (45ml)', note: '冷鍋下油避免高溫苦化' },
+          { name: '純釀造醬油', amount: '3 大匙 (45ml)', note: '建議使用壺底油增加醬香厚度' },
+          { name: '紅標料理米酒', amount: '4 大匙 (60ml)', note: '沿鍋邊嗆入激發鍋氣' },
+          { name: '冰糖', amount: '1.5 大匙 (22g)', note: '炒出琥珀糖色並平衡鹹度' }
+        ]
+      },
+      flavorProfile: {
+        salty: 78,
+        sweet: 62,
+        sour: 10,
+        spicy: 35,
+        umami: 92
+      },
+      steps: [
+        {
+          stepNumber: 1,
+          title: '雞腿切塊與乾煎逼油',
+          timestamp: '00:45',
+          seconds: 45,
+          duration: '5 分鐘',
+          heat: '中大火',
+          heatPercent: 75,
+          actionType: 'prep',
+          description: '雞腿肉切塊擦乾，皮朝下乾鍋煎至金黃出油後盛起備用，鎖住肉汁並去除多餘腥味。'
+        },
+        {
+          stepNumber: 2,
+          title: '冷鍋黑麻油慢煸老薑',
+          timestamp: '02:15',
+          seconds: 135,
+          duration: '4 分鐘',
+          heat: '中小火',
+          heatPercent: 35,
+          actionType: 'saute',
+          description: '倒入黑麻油與老薑片，維持中小火耐心煸至薑片邊緣微捲、呈現金黃乾燥狀，再下蒜頭爆香。'
+        },
+        {
+          stepNumber: 3,
+          title: '炒糖色與嗆入三杯醬汁',
+          timestamp: '04:30',
+          seconds: 270,
+          duration: '3 分鐘',
+          heat: '中火',
+          heatPercent: 55,
+          actionType: 'simmer',
+          description: '加入冰糖融化炒出焦糖色，放回雞肉拌炒上色後，依序嗆入米酒與醬油煮滾。'
+        },
+        {
+          stepNumber: 4,
+          title: '加蓋燜煮與大火收汁',
+          timestamp: '06:10',
+          seconds: 370,
+          duration: '7 分鐘',
+          heat: '中小火轉大火',
+          heatPercent: 85,
+          actionType: 'stirfry',
+          description: '轉中小火加蓋燜煮 5 分鐘讓雞肉入味，開蓋轉大火快速翻炒收乾醬汁至濃稠油亮。'
+        },
+        {
+          stepNumber: 5,
+          title: '關火拌入九層塔起鍋',
+          timestamp: '08:20',
+          seconds: 500,
+          duration: '1 分鐘',
+          heat: '餘溫關火',
+          heatPercent: 20,
+          actionType: 'plate',
+          description: '加入辣椒片與九層塔葉，利用鍋內餘溫快速拌勻 10 秒鐘即可起鍋，保留翠綠與清香。'
+        }
+      ],
+      chefTips: [
+        '黑麻油不耐高溫，務必用「冷鍋小火」慢煸薑片，若大火快炒容易產生苦味。',
+        '九層塔下鍋後立即關火靠餘溫拌勻即可，煮太久葉片會變黑且香氣散失。',
+        '若在本地單機環境開啟，可將檔案上傳至支援雲端空間以啟用跨裝置即時同步。'
+      ],
+      isSample: true
+    };
+
+    // =========================================================================
+    // 3. 初始化與雲端驗證連線
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      renderSavedRecipesList();
+      loadSampleRecipe(false);
+      initCloudStorage();
+    });
+
+    async function initCloudStorage() {
+      const statusEl = document.getElementById('cloud-sync-status');
+      const uidEl = document.getElementById('cloud-user-id-display');
+
+      if (!firebaseConfig) {
+        if (statusEl) {
+          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> 單機展示模式（未偵測到雲端設定）`;
+        }
+        if (uidEl) uidEl.textContent = 'offline-session';
+        return;
+      }
+
+      try {
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        // 優先使用環境提供的自訂驗證權杖，否則匿名登入
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+
+        currentUser = auth.currentUser;
+        if (!currentUser) return;
+
+        const userId = currentUser.uid;
+        if (statusEl) {
+          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> 雲端即時同步已連線`;
+        }
+        if (uidEl) {
+          uidEl.textContent = userId;
+        }
+
+        // 監聽該使用者的私人雲端食譜集合 (嚴格遵守路徑規則與無複合查詢規則)
+        const recipesColRef = collection(db, 'artifacts', appId, 'users', userId, 'recipes');
+        unsubscribeRecipes = onSnapshot(
+          recipesColRef,
+          (snapshot) => {
+            const list = [];
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data();
+              list.push({
+                ...data,
+                id: docSnap.id,
+                category: data.category || '家常熱炒'
+              });
+            });
+            // 在記憶體中依更新時間排序（最新在前）
+            list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+            savedRecipesCache = list;
+            renderSavedRecipesList();
+          },
+          (error) => {
+            console.error('Firestore onSnapshot error:', error);
+            if (statusEl) {
+              statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> 雲端同步異常`;
+            }
+            showToast(`雲端食譜讀取失敗：${error.message}`, 'error');
+          }
+        );
+      } catch (err) {
+        console.error('Cloud init error:', err);
+        if (statusEl) {
+          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> 雲端連線失敗`;
+        }
+        showToast(`雲端初始化失敗：${err.message}`, 'error');
+      }
+    }
+
+    function toggleTheme() {
+      document.documentElement.classList.toggle('dark');
+    }
+
+    function toggleAutoSaveSetting() {
+      isAutoSaveEnabledState = document.getElementById('auto-save-checkbox').checked;
+      updateAutoSaveTagUI();
+    }
+
+    function updateAutoSaveTagUI() {
+      const checked = document.getElementById('auto-save-checkbox')?.checked;
+      const tag = document.getElementById('auto-save-status-tag');
+      if (!tag) return;
+      tag.textContent = checked ? '已開啟' : '手動儲存';
+      tag.className = checked
+        ? 'font-semibold text-sage-700 dark:text-emerald-400'
+        : 'font-semibold text-stone-400';
+    }
+
+    function saveApiKeyToLocal() {
+      // API Key 保留於目前工作階段記憶體中
+    }
+
+    function updateModelSelection() {
+      // 模型選擇保留於目前畫面狀態中
+    }
+
+    function toggleApiKeyVisibility() {
+      const input = document.getElementById('api-key-input');
+      input.type = input.type === 'password' ? 'text' : 'password';
+    }
+
+    // =========================================================================
+    // 4. Toast 通知系統 (嚴禁使用 alert/confirm)
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        success: 'bg-emerald-700 text-white border-emerald-600',
+        error: 'bg-rose-700 text-white border-rose-600',
+        warning: 'bg-amber-600 text-white border-amber-500',
+        info: 'bg-stone-800 text-white border-stone-700'
+      };
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs font-medium flex items-center justify-between gap-3 transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.innerHTML = `
+        <span>${message}</span>
+        <button type="button" onclick="this.parentElement.remove()" class="text-white/70 hover:text-white font-bold">✕</button>
+      `;
+      container.appendChild(toast);
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 4000);
+    }
+
+    // =========================================================================
+    // 5. YouTube 網址解析與嵌入式時間軸控制
+    // =========================================================================
+    function extractYoutubeVideoId(url) {
+      if (!url) return null;
+      const patterns = [
+        /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/,
+        /^([a-zA-Z0-9_-]{11})$/
+      ];
+      for (const pattern of patterns) {
+        const match = url.trim().match(pattern);
+        if (match && match[1]) return match[1];
+      }
+      return null;
+    }
+
+    function handleYoutubeUrlChange() {
+      const url = document.getElementById('yt-url-input').value.trim();
+      const videoId = extractYoutubeVideoId(url);
+      currentVideoId = videoId || '';
+
+      const emptyEl = document.getElementById('yt-empty-placeholder');
+      const thumbEl = document.getElementById('yt-thumbnail-preview');
+      const iframeWrapper = document.getElementById('yt-iframe-wrapper');
+      const thumbImg = document.getElementById('yt-thumb-img');
+
+      if (videoId) {
+        emptyEl.classList.add('hidden');
+        iframeWrapper.classList.add('hidden');
+        iframeWrapper.innerHTML = '';
+        thumbImg.src = `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+        thumbEl.classList.remove('hidden');
+      } else {
+        emptyEl.classList.remove('hidden');
+        thumbEl.classList.add('hidden');
+        iframeWrapper.classList.add('hidden');
+        iframeWrapper.innerHTML = '';
+      }
+    }
+
+    function activateYoutubeEmbed(startSeconds = 0) {
+      if (!currentVideoId) {
+        showToast('請先在左側輸入有效的 YouTube 影片網址', 'warning');
+        return;
+      }
+      const thumbEl = document.getElementById('yt-thumbnail-preview');
+      const emptyEl = document.getElementById('yt-empty-placeholder');
+      const iframeWrapper = document.getElementById('yt-iframe-wrapper');
+
+      emptyEl.classList.add('hidden');
+      thumbEl.classList.add('hidden');
+      iframeWrapper.classList.remove('hidden');
+
+      const sec = Math.max(0, Math.floor(Number(startSeconds) || 0));
+      iframeWrapper.innerHTML = `
+        <iframe
+          class="w-full h-full"
+          src="https://www.youtube.com/embed/${currentVideoId}?start=${sec}&autoplay=1&rel=0"
+          title="YouTube 料理影片播放器"
+          frameborder="0"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          allowfullscreen
+        ></iframe>
+      `;
+    }
+
+    function jumpToTimestamp(seconds, timestampStr) {
+      if (!currentVideoId) {
+        showToast(`時間點 ${timestampStr}（目前為範例食譜，貼入真實 YouTube 網址即可直接跳轉畫面）`, 'info');
+        return;
+      }
+      activateYoutubeEmbed(seconds);
+      showToast(`已跳轉至影片 ${timestampStr}`, 'success');
+      // 行動裝置自動捲動至播放器
+      if (window.innerWidth < 1024) {
+        document.getElementById('yt-player-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    function clearYoutubeInput() {
+      document.getElementById('yt-url-input').value = '';
+      handleYoutubeUrlChange();
+    }
+
+    function switchParseMode(mode) {
+      currentParseMode = mode;
+      const btnA = document.getElementById('mode-a-btn');
+      const btnB = document.getElementById('mode-b-btn');
+      const panelA = document.getElementById('mode-a-panel');
+      const panelB = document.getElementById('mode-b-panel');
+
+      if (mode === 'A') {
+        btnA.className = 'py-1.5 px-2 rounded-lg text-xs font-semibold transition bg-white dark:bg-stone-700 text-terracotta-700 dark:text-terracotta-300 shadow-sm';
+        btnB.className = 'py-1.5 px-2 rounded-lg text-xs font-medium transition text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200';
+        panelA.classList.remove('hidden');
+        panelB.classList.add('hidden');
+      } else {
+        btnB.className = 'py-1.5 px-2 rounded-lg text-xs font-semibold transition bg-white dark:bg-stone-700 text-terracotta-700 dark:text-terracotta-300 shadow-sm';
+        btnA.className = 'py-1.5 px-2 rounded-lg text-xs font-medium transition text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200';
+        panelB.classList.remove('hidden');
+        panelA.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // 6. Token 與費用估算器邏輯
+    // =========================================================================
+    function recordTokenUsage(usageMetadata, modelName) {
+      if (!usageMetadata) return;
+      const inputTok = usageMetadata.promptTokenCount || 0;
+      const outputTok = usageMetadata.candidatesTokenCount || 0;
+      const totalTok = usageMetadata.totalTokenCount || (inputTok + outputTok);
+
+      const rate = PRICING_PER_MILLION[modelName] || PRICING_PER_MILLION['gemini-3.5-flash-lite'];
+      const costUsd = (inputTok / 1_000_000) * rate.input + (outputTok / 1_000_000) * rate.output;
+
+      tokenStats.lastTokens = totalTok;
+      tokenStats.totalInputTokens += inputTok;
+      tokenStats.totalOutputTokens += outputTok;
+      tokenStats.totalCostUsd += costUsd;
+
+      updateTokenStatsUI();
+    }
+
+    function updateTokenStatsUI() {
+      const totalAll = tokenStats.totalInputTokens + tokenStats.totalOutputTokens;
+      const twd = tokenStats.totalCostUsd * USD_TO_TWD;
+      document.getElementById('last-tokens-display').textContent = `${tokenStats.lastTokens.toLocaleString()} tok`;
+      document.getElementById('total-tokens-display').textContent = `${totalAll.toLocaleString()} tok`;
+      document.getElementById('total-cost-display').textContent = `$${tokenStats.totalCostUsd.toFixed(4)} (NT$${twd.toFixed(2)})`;
+    }
+
+    function resetTokenUsage() {
+      tokenStats = { lastTokens: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCostUsd: 0 };
+      updateTokenStatsUI();
+      showToast('已歸零累計 Token 與費用統計', 'info');
+    }
+
+    // =========================================================================
+    // 7. Gemini API 連線測試與食譜結構化解析核心
+    // =========================================================================
+    async function fetchWithBackoff(url, options, maxRetries = 3) {
+      let delay = 1000;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        const response = await fetch(url, options);
+        if (response.ok) return response;
+        if (response.status === 429 || response.status >= 500) {
+          if (attempt < maxRetries) {
+            await new Promise(res => setTimeout(res, delay));
+            delay *= 2;
+            continue;
+          }
+        }
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error?.message || `HTTP 錯誤 ${response.status}`);
+      }
+    }
+
+    async function testGeminiConnection() {
+      const apiKey = document.getElementById('api-key-input').value.trim();
+      const model = document.getElementById('model-select').value;
+      const btn = document.getElementById('test-api-btn');
+
+      if (!apiKey) {
+        showToast('請先輸入您的 Gemini API Key 再測試連線', 'warning');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '測試中...';
+
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const payload = {
+          contents: [{ parts: [{ text: '請只回覆「OK」兩個字。' }] }],
+          generationConfig: { maxOutputTokens: 10 }
+        };
+
+        const res = await fetchWithBackoff(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }, 1);
+
+        const data = await res.json();
+        recordTokenUsage(data.usageMetadata, model);
+        showToast(`✅ 連線成功！模型 ${model} 已就緒`, 'success');
+      } catch (err) {
+        showToast(`❌ 連線失敗：${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '測試連線';
+      }
+    }
+
+    async function generateRecipeInfographic() {
+      const apiKey = document.getElementById('api-key-input').value.trim();
+      const model = document.getElementById('model-select').value;
+      const ytUrl = document.getElementById('yt-url-input').value.trim();
+      const transcriptText = document.getElementById('transcript-input').value.trim();
+      const extraNotes = document.getElementById('extra-notes-input').value.trim();
+
+      if (!apiKey) {
+        showToast('請先在上方工具列輸入您的 Gemini API Key', 'warning');
+        document.getElementById('api-key-input').focus();
+        return;
+      }
+
+      if (currentParseMode === 'A' && !ytUrl) {
+        showToast('模式 A 需要輸入 YouTube 影片網址', 'warning');
+        document.getElementById('yt-url-input').focus();
+        return;
+      }
+
+      if (currentParseMode === 'B' && !transcriptText) {
+        showToast('模式 B 需要貼上影片說明欄或字幕文字', 'warning');
+        document.getElementById('transcript-input').focus();
+        return;
+      }
+
+      // 切換 Loading 狀態
+      const generateBtn = document.getElementById('generate-btn');
+      const loadingOverlay = document.getElementById('loading-overlay');
+      const canvas = document.getElementById('infographic-canvas');
+
+      generateBtn.disabled = true;
+      generateBtn.classList.add('opacity-70', 'cursor-not-allowed');
+      loadingOverlay.classList.remove('hidden');
+      canvas.classList.add('opacity-40', 'pointer-events-none');
+
+      const systemInstruction = `你是一位專精於料理拆解與視覺化資訊圖表 (NotebookLM 風格) 的米其林級食譜編輯。
+你的任務是從使用者提供的 YouTube 料理影片或字幕內容中，萃取並轉換為極具結構感、易於廚房實作的繁體中文食譜資訊圖表 JSON 資料。
+
+【最高指導原則 — 100% 精確保留份量】：
+1. 必須完整保留原影片中提及的所有精確食材份量（如克數 g、大匙 tbsp、小匙 tsp、毫升 ml、顆、片）與調味比例，絕不可隨意增減、省略或自行編造未出現的食材。若影片未明確標示某項食材克數，請依影片畫面或口述忠實標註「適量」或「依影片畫面約...」。
+2. 所有文字請使用流暢道地的「繁體中文 (台灣料理習慣用語)」。
+3. 料理步驟需拆解為 4～8 個清晰的視覺階段，每個階段必須指定最適合的動作圖示類型 actionType（僅限以下五種之一：'prep' 切配醃製, 'saute' 爆香乾煎, 'simmer' 小火燉煮, 'stirfry' 大火快炒, 'plate' 收汁擺盤），以及對應的影片時間點 timestamp (MM:SS) 與秒數 seconds。
+4. flavorProfile 需根據調味比例評估這道菜在鹹(salty)、甜(sweet)、酸(sour)、辣(spicy)、鮮(umami)五個維度的強度 (0～100 整數)。`;
+
+      const userPrompt = `請解析以下料理內容並輸出符合 JSON Schema 的結構化食譜資訊圖表資料。
+${extraNotes ? `【使用者額外需求】：${extraNotes}` : '【食譜保留原則】：忠實保留原影片中的所有精確食材份量與調味比例。'}
+${currentParseMode === 'B' ? `\n【影片說明欄 / 字幕內容】：\n${transcriptText}` : '\n請直接觀看並聆聽這支 YouTube 料理影片的畫面文字、食材字幕與口述步驟進行完整解析。'}`;
+
+      const parts = [];
+      if (currentParseMode === 'A') {
+        const normalizedUrl = currentVideoId ? `https://www.youtube.com/watch?v=${currentVideoId}` : ytUrl;
+        parts.push({
+          fileData: {
+            fileUri: normalizedUrl
+          }
+        });
+      }
+      parts.push({ text: userPrompt });
+
+      // 嚴謹定義 Gemini Structured Outputs Schema
+      const responseSchema = {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING', description: '菜餚主標題，簡潔有力' },
+          category: { type: 'STRING', description: '從以下選一個最適合的分類：家常熱炒、湯品燉煮、麵飯主食、異國料理、烘焙甜點、健康輕食、其他料理' },
+          subtitle: { type: 'STRING', description: '副標題，點出核心比例或烹飪特色' },
+          cookTime: { type: 'STRING', description: '總烹飪時間，例如：20 分鐘' },
+          servings: { type: 'STRING', description: '份量，例如：2～3 人份' },
+          difficulty: { type: 'STRING', description: '難度等級，例如：新手友善 / 中等火候 / 功夫菜' },
+          heatLevel: { type: 'STRING', description: '火候節奏摘要，例如：小火煸香 → 大火快炒' },
+          coreFlavorSummary: { type: 'STRING', description: 'NotebookLM 風格核心風味摘要 (40～80字)' },
+          ingredients: {
+            type: 'OBJECT',
+            properties: {
+              main: {
+                type: 'ARRAY',
+                description: '主食材清單',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    amount: { type: 'STRING' },
+                    note: { type: 'STRING' }
+                  },
+                  required: ['name', 'amount', 'note']
+                }
+              },
+              aromatics: {
+                type: 'ARRAY',
+                description: '辛香料 / 爆香配料清單',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    amount: { type: 'STRING' },
+                    note: { type: 'STRING' }
+                  },
+                  required: ['name', 'amount', 'note']
+                }
+              },
+              sauce: {
+                type: 'ARRAY',
+                description: '醃料 / 醬汁 / 調味料清單',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    amount: { type: 'STRING' },
+                    note: { type: 'STRING' }
+                  },
+                  required: ['name', 'amount', 'note']
+                }
+              }
+            },
+            required: ['main', 'aromatics', 'sauce']
+          },
+          flavorProfile: {
+            type: 'OBJECT',
+            description: '五味平衡數值 (0-100)',
+            properties: {
+              salty: { type: 'INTEGER' },
+              sweet: { type: 'INTEGER' },
+              sour: { type: 'INTEGER' },
+              spicy: { type: 'INTEGER' },
+              umami: { type: 'INTEGER' }
+            },
+            required: ['salty', 'sweet', 'sour', 'spicy', 'umami']
+          },
+          steps: {
+            type: 'ARRAY',
+            description: '視覺化料理流程步驟',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                stepNumber: { type: 'INTEGER' },
+                title: { type: 'STRING' },
+                timestamp: { type: 'STRING', description: 'MM:SS 格式' },
+                seconds: { type: 'INTEGER', description: '對應秒數' },
+                duration: { type: 'STRING', description: '此步驟耗時' },
+                heat: { type: 'STRING', description: '火候標籤，例如：中大火' },
+                heatPercent: { type: 'INTEGER', description: '火力強度 10-100' },
+                actionType: { type: 'STRING', description: '僅限 prep, saute, simmer, stirfry, plate 之一' },
+                description: { type: 'STRING', description: '精簡有力的步驟圖文說明' }
+              },
+              required: ['stepNumber', 'title', 'timestamp', 'seconds', 'duration', 'heat', 'heatPercent', 'actionType', 'description']
+            }
+          },
+          chefTips: {
+            type: 'ARRAY',
+            description: '主廚關鍵筆記 / 防失敗秘訣 (3-4條)',
+            items: { type: 'STRING' }
+          }
+        },
+        required: ['title', 'category', 'subtitle', 'cookTime', 'servings', 'difficulty', 'heatLevel', 'coreFlavorSummary', 'ingredients', 'flavorProfile', 'steps', 'chefTips']
+      };
+
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const payload = {
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            responseSchema: responseSchema
+          }
+        };
+
+        const response = await fetchWithBackoff(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }, 2);
+
+        const result = await response.json();
+        recordTokenUsage(result.usageMetadata, model);
+
+        const rawJsonText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawJsonText) {
+          throw new Error('模型未回傳有效的食譜內容，請確認影片是否為公開狀態或改用「模式 B」貼上字幕。');
+        }
+
+        const parsedRecipe = JSON.parse(rawJsonText);
+        parsedRecipe.id = 'recipe-' + Date.now();
+        parsedRecipe.category = parsedRecipe.category || '家常熱炒';
+        parsedRecipe.sourceUrl = ytUrl || '';
+        parsedRecipe.videoId = currentVideoId || '';
+        parsedRecipe.isSample = false;
+        parsedRecipe.createdAt = new Date().toLocaleDateString('zh-TW');
+
+        const isAutoSaveEnabled = document.getElementById('auto-save-checkbox')?.checked !== false;
+        parsedRecipe.isAutoSaved = isAutoSaveEnabled;
+
+        currentRecipeData = parsedRecipe;
+        if (isAutoSaveEnabled) {
+          activeCategoryFilter = '全部';
+          await persistRecipeToCloud(parsedRecipe);
+          renderInfographic(parsedRecipe);
+          showToast(`🎉 辨識完成！已自動分類並儲存至雲端【${parsedRecipe.category}】`, 'success');
+        } else {
+          renderInfographic(parsedRecipe);
+          showToast(`🎉 食譜資訊圖表生成完成！建議分類：【${parsedRecipe.category}】`, 'success');
+        }
+
+      } catch (err) {
+        console.error(err);
+        const hint = currentParseMode === 'A'
+          ? '（提示：若該 YouTube 影片有版權或嵌入限制，請切換至「模式 B」貼上說明欄或字幕文字即可順利解析！）'
+          : '';
+        showToast(`解析失敗：${err.message} ${hint}`, 'error');
+      } finally {
+        generateBtn.disabled = false;
+        generateBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+        loadingOverlay.classList.add('hidden');
+        canvas.classList.remove('opacity-40', 'pointer-events-none');
+      }
+    }
+
+    // =========================================================================
+    // 8. 純 SVG 視覺元件生成器 (烹飪動作圖標 & 五味雷達圖)
+    // =========================================================================
+    function getCookingActionSvg(actionType) {
+      const icons = {
+        prep: `
+          <svg class="w-7 h-7 text-amber-600 dark:text-amber-400" viewBox="0 0 36 36" fill="none">
+            <rect x="4" y="20" width="28" height="8" rx="3" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="2"/>
+            <path d="M9 17L24 7L27 10L14 19H9V17Z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <circle cx="24" cy="24" r="1.5" fill="currentColor"/>
+            <circle cx="28" cy="24" r="1.5" fill="currentColor"/>
+          </svg>`,
+        saute: `
+          <svg class="w-7 h-7 text-terracotta-600 dark:text-terracotta-400" viewBox="0 0 36 36" fill="none">
+            <path d="M5 21H23C23 25.4183 19.4183 29 15 29H13C8.58172 29 5 25.4183 5 21Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2"/>
+            <path d="M23 22H32" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M10 15C10 12 12 11 12 8M15 16C15 13 17 12 17 9M19 15C19 12.5 21 11.5 21 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>`,
+        simmer: `
+          <svg class="w-7 h-7 text-sage-600 dark:text-emerald-400" viewBox="0 0 36 36" fill="none">
+            <rect x="7" y="15" width="22" height="14" rx="4" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2"/>
+            <path d="M5 15H31" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M15 11H21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="14" cy="21" r="1.5" fill="currentColor"/>
+            <circle cx="21" cy="23" r="2" fill="currentColor"/>
+            <path d="M12 7C12 5.5 13.5 5 13.5 3.5M22 7C22 5.5 23.5 5 23.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>`,
+        stirfry: `
+          <svg class="w-7 h-7 text-rose-600 dark:text-rose-400" viewBox="0 0 36 36" fill="none">
+            <path d="M4 20C4 25.5 8.5 29 14.5 29C20.5 29 25 25.5 25 20H4Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2"/>
+            <path d="M24.5 20.5L32 16.5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M11 13L14 10M18 14L20 10M9 17L7 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M11 32C13 30.5 16 30.5 18 32" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>`,
+        plate: `
+          <svg class="w-7 h-7 text-indigo-600 dark:text-indigo-400" viewBox="0 0 36 36" fill="none">
+            <ellipse cx="18" cy="24" rx="14" ry="5" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2"/>
+            <path d="M11 22C11 17 14 14 18 14C22 14 25 17 25 22" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="2"/>
+            <path d="M18 8L19.2 10.5L22 11L20 13L20.5 15.8L18 14.4L15.5 15.8L16 13L14 11L16.8 10.5L18 8Z" fill="currentColor"/>
+          </svg>`
+      };
+      return icons[actionType] || icons.saute;
+    }
+
+    function renderFlavorRadarSvg(flavorProfile) {
+      const fp = flavorProfile || { salty: 50, sweet: 50, sour: 30, spicy: 30, umami: 70 };
+      const axes = [
+        { key: 'umami', label: '鮮醇', val: Math.min(100, Math.max(0, fp.umami || 0)) },
+        { key: 'salty', label: '鹹香', val: Math.min(100, Math.max(0, fp.salty || 0)) },
+        { key: 'sweet', label: '甘甜', val: Math.min(100, Math.max(0, fp.sweet || 0)) },
+        { key: 'spicy', label: '辛辣', val: Math.min(100, Math.max(0, fp.spicy || 0)) },
+        { key: 'sour',  label: '微酸', val: Math.min(100, Math.max(0, fp.sour || 0)) }
+      ];
+
+      const cx = 120, cy = 115, maxR = 72;
+      const angleStep = (Math.PI * 2) / 5;
+      const startAngle = -Math.PI / 2;
+
+      const getPoint = (index, radiusRatio) => {
+        const angle = startAngle + index * angleStep;
+        return {
+          x: cx + Math.cos(angle) * maxR * radiusRatio,
+          y: cy + Math.sin(angle) * maxR * radiusRatio
+        };
+      };
+
+      // 背景五邊形網格 (33%, 66%, 100%)
+      const grids = [0.33, 0.66, 1.0].map(ratio => {
+        const pts = axes.map((_, i) => {
+          const p = getPoint(i, ratio);
+          return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+        }).join(' ');
+        return `<polygon points="${pts}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-width="1" />`;
+      }).join('');
+
+      // 軸線與標籤
+      const spokesAndLabels = axes.map((axis, i) => {
+        const outer = getPoint(i, 1.0);
+        const labelPt = getPoint(i, 1.26);
+        return `
+          <line x1="${cx}" y1="${cy}" x2="${outer.x.toFixed(1)}" y2="${outer.y.toFixed(1)}" stroke="currentColor" stroke-opacity="0.18" stroke-width="1" />
+          <text x="${labelPt.x.toFixed(1)}" y="${labelPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" class="fill-stone-700 dark:fill-stone-300 text-[11px] font-bold">
+            ${axis.label} ${axis.val}%
+          </text>
+        `;
+      }).join('');
+
+      // 數據多邊形
+      const dataPoints = axes.map((axis, i) => {
+        const p = getPoint(i, axis.val / 100);
+        return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+      }).join(' ');
+
+      const dataDots = axes.map((axis, i) => {
+        const p = getPoint(i, axis.val / 100);
+        return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" class="fill-terracotta-600 dark:fill-terracotta-400" />`;
+      }).join('');
+
+      return `
+        <svg viewBox="0 0 240 230" class="w-full max-w-[240px] mx-auto text-stone-500 dark:text-stone-400 select-none">
+          ${grids}
+          ${spokesAndLabels}
+          <polygon points="${dataPoints}" class="fill-terracotta-500/25 stroke-terracotta-600 dark:fill-terracotta-400/25 dark:stroke-terracotta-400" stroke-width="2.2" stroke-linejoin="round" />
+          ${dataDots}
+        </svg>
+      `;
+    }
+
+    // =========================================================================
+    // 9. NotebookLM 風格資訊圖表主渲染器 (Bento Grid)
+    // =========================================================================
+    function renderInfographic(recipe) {
+      const canvas = document.getElementById('infographic-canvas');
+      const statusBadge = document.getElementById('canvas-badge-status');
+
+      if (recipe.isSample) {
+        statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300';
+        statusBadge.textContent = '✨ 內建精選範例預覽';
+      } else if (recipe.isAutoSaved) {
+        statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300';
+        statusBadge.textContent = `☁️ 已自動分類存至雲端【${recipe.category || '家常熱炒'}】`;
+      } else {
+        statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300';
+        statusBadge.textContent = '✅ AI 已解析並保留精確比例';
+      }
+
+      const renderIngredientGroup = (title, badgeColor, items) => {
+        if (!items || items.length === 0) return '';
+        return `
+          <div class="mb-4 last:mb-0">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="w-2 h-2 rounded-full ${badgeColor}"></span>
+              <h4 class="text-xs font-bold tracking-wider uppercase text-stone-600 dark:text-stone-300">${title}</h4>
+              <span class="text-[11px] text-stone-400">(${items.length} 項)</span>
+            </div>
+            <ul class="space-y-1.5">
+              ${items.map((item, idx) => `
+                <li class="group flex items-start justify-between gap-2 p-2 rounded-xl bg-cream-50/80 dark:bg-stone-800/60 border border-cream-200/70 dark:border-stone-700/70 hover:border-terracotta-300 transition">
+                  <label class="flex items-start gap-2.5 cursor-pointer flex-1 select-none">
+                    <input type="checkbox" class="mt-0.5 rounded border-stone-300 text-terracotta-600 focus:ring-terracotta-500 cursor-pointer" onchange="this.closest('li').classList.toggle('opacity-50'); this.nextElementSibling.classList.toggle('line-through');" />
+                    <div class="text-xs">
+                      <span class="font-bold text-stone-800 dark:text-stone-100">${escapeHtml(item.name)}</span>
+                      ${item.note ? `<p class="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">${escapeHtml(item.note)}</p>` : ''}
+                    </div>
+                  </label>
+                  <span class="shrink-0 font-mono text-xs font-bold px-2 py-0.5 rounded-lg bg-white dark:bg-stone-900 text-terracotta-700 dark:text-terracotta-300 border border-cream-200 dark:border-stone-700">
+                    ${escapeHtml(item.amount)}
+                  </span>
+                </li>
+              `).join('')}
+            </ul>
+          </div>
+        `;
+      };
+
+      const thumbUrl = recipe.videoId ? `https://img.youtube.com/vi/${recipe.videoId}/mqdefault.jpg` : '';
+
+      canvas.innerHTML = `
+        <!-- 頂部資訊圖表橫幅 (NotebookLM 摘要卡片風格) -->
+        <div class="print-break-inside-avoid rounded-2xl bg-gradient-to-br from-white via-cream-100/80 to-terracotta-50/60 dark:from-stone-800 dark:via-stone-800/90 dark:to-stone-900 border border-cream-200 dark:border-stone-700 p-5 sm:p-6 mb-6 shadow-sm">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="flex-1">
+              <div class="flex flex-wrap items-center gap-2 mb-2">
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-terracotta-500 text-white tracking-wide">
+                  VISUAL RECIPE INFOGRAPHIC
+                </span>
+                <button type="button" onclick="openSaveCategoryModal()" title="點擊快速更改食譜分類" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 transition cursor-pointer">
+                  🗂️ ${escapeHtml(recipe.category || '家常熱炒')} ✎
+                </button>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sage-100 text-sage-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                  精確比例鎖定
+                </span>
+              </div>
+              <h2 class="font-serif font-black text-2xl sm:text-3xl text-stone-900 dark:text-white tracking-tight leading-snug">
+                ${escapeHtml(recipe.title)}
+              </h2>
+              <p class="text-sm font-medium text-terracotta-700 dark:text-terracotta-300 mt-1">
+                ${escapeHtml(recipe.subtitle)}
+              </p>
+            </div>
+
+            ${thumbUrl ? `
+              <div class="shrink-0 flex items-center gap-3 bg-white dark:bg-stone-900 p-2 rounded-2xl border border-cream-200 dark:border-stone-700 shadow-sm">
+                <img src="${thumbUrl}" alt="影片來源縮圖" class="w-24 h-14 object-cover rounded-xl" />
+                <div class="pr-2">
+                  <span class="block text-[10px] uppercase font-bold text-stone-400">YouTube 來源</span>
+                  <button type="button" onclick="activateYoutubeEmbed(0)" class="no-print mt-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-1">
+                    ▶ 播放原片
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- 核心風味摘要框 -->
+          <div class="mt-4 p-3.5 rounded-xl bg-white/90 dark:bg-stone-950/60 border border-cream-200/90 dark:border-stone-700/80 flex items-start gap-3">
+            <div class="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            </div>
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-stone-400">核心風味關鍵摘要</span>
+              <p class="text-xs sm:text-sm text-stone-700 dark:text-stone-200 leading-relaxed mt-0.5">
+                ${escapeHtml(recipe.coreFlavorSummary)}
+              </p>
+            </div>
+          </div>
+
+          <!-- 四大儀表板徽章列 -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-4">
+            <div class="bg-white dark:bg-stone-900/90 rounded-xl p-3 border border-cream-200 dark:border-stone-700 flex items-center gap-2.5">
+              <span class="text-lg">⏱️</span>
+              <div>
+                <div class="text-[10px] text-stone-400 font-medium">總料理時間</div>
+                <div class="text-xs sm:text-sm font-bold text-stone-800 dark:text-stone-100">${escapeHtml(recipe.cookTime)}</div>
+              </div>
+            </div>
+            <div class="bg-white dark:bg-stone-900/90 rounded-xl p-3 border border-cream-200 dark:border-stone-700 flex items-center gap-2.5">
+              <span class="text-lg">🍽️</span>
+              <div>
+                <div class="text-[10px] text-stone-400 font-medium">食譜份量</div>
+                <div class="text-xs sm:text-sm font-bold text-stone-800 dark:text-stone-100">${escapeHtml(recipe.servings)}</div>
+              </div>
+            </div>
+            <div class="bg-white dark:bg-stone-900/90 rounded-xl p-3 border border-cream-200 dark:border-stone-700 flex items-center gap-2.5">
+              <span class="text-lg">👨‍🍳</span>
+              <div>
+                <div class="text-[10px] text-stone-400 font-medium">操作難度</div>
+                <div class="text-xs sm:text-sm font-bold text-stone-800 dark:text-stone-100">${escapeHtml(recipe.difficulty)}</div>
+              </div>
+            </div>
+            <div class="bg-white dark:bg-stone-900/90 rounded-xl p-3 border border-cream-200 dark:border-stone-700 flex items-center gap-2.5">
+              <span class="text-lg">🔥</span>
+              <div>
+                <div class="text-[10px] text-stone-400 font-medium">火候節奏</div>
+                <div class="text-xs font-bold text-terracotta-600 dark:text-terracotta-400 truncate max-w-[130px]" title="${escapeHtml(recipe.heatLevel)}">${escapeHtml(recipe.heatLevel)}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bento Grid 主體：左欄 (精確食材清單 + 五味雷達圖) / 右欄 (視覺化步驟時間軸 + 主廚秘訣) -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          
+          <!-- 左側 Bento Column (5/12) -->
+          <div class="xl:col-span-5 flex flex-col gap-6">
+            
+            <!-- 精確食材與調味比例圖卡 -->
+            <section class="print-break-inside-avoid bg-white dark:bg-stone-800/80 rounded-2xl border border-cream-200 dark:border-stone-700 p-5 shadow-sm">
+              <div class="flex items-center justify-between mb-4 pb-2.5 border-b border-cream-200 dark:border-stone-700">
+                <h3 class="font-serif font-bold text-base text-stone-900 dark:text-white flex items-center gap-2">
+                  <span>🧺</span> 精確備料與黃金比例
+                </h3>
+                <span class="no-print text-[11px] text-stone-400">可勾選備料</span>
+              </div>
+
+              ${renderIngredientGroup('主食材 (Main)', 'bg-terracotta-500', recipe.ingredients?.main)}
+              ${renderIngredientGroup('辛香料 (Aromatics)', 'bg-amber-500', recipe.ingredients?.aromatics)}
+              ${renderIngredientGroup('醃料 / 醬汁 (Seasoning)', 'bg-sage-600', recipe.ingredients?.sauce)}
+            </section>
+
+            <!-- 五味平衡雷達圖 (純 SVG) -->
+            <section class="print-break-inside-avoid bg-white dark:bg-stone-800/80 rounded-2xl border border-cream-200 dark:border-stone-700 p-5 shadow-sm">
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="font-serif font-bold text-base text-stone-900 dark:text-white flex items-center gap-2">
+                  <span>📊</span> 五味風味平衡圖譜
+                </h3>
+                <span class="text-[11px] text-stone-400">Flavor Radar</span>
+              </div>
+              <p class="text-[11px] text-stone-500 dark:text-stone-400 mb-2">依據原片調味比例計算之味覺分佈結構</p>
+              ${renderFlavorRadarSvg(recipe.flavorProfile)}
+            </section>
+
+          </div>
+
+          <!-- 右側 Bento Column (7/12) -->
+          <div class="xl:col-span-7 flex flex-col gap-6">
+            
+            <!-- 料理流程視覺化時間軸 -->
+            <section class="bg-white dark:bg-stone-800/80 rounded-2xl border border-cream-200 dark:border-stone-700 p-5 shadow-sm">
+              <div class="flex items-center justify-between mb-4 pb-2.5 border-b border-cream-200 dark:border-stone-700">
+                <h3 class="font-serif font-bold text-base text-stone-900 dark:text-white flex items-center gap-2">
+                  <span>🍳</span> 視覺化烹飪流程時間軸
+                </h3>
+                <span class="text-[11px] text-stone-400">共 ${recipe.steps?.length || 0} 個關鍵階段</span>
+              </div>
+
+              <div class="relative space-y-4">
+                ${(recipe.steps || []).map((step, idx) => {
+                  const heatPct = Math.min(100, Math.max(10, step.heatPercent || 50));
+                  const heatBarColor = heatPct >= 80 ? 'bg-rose-500' : heatPct >= 50 ? 'bg-amber-500' : 'bg-emerald-500';
+                  return `
+                    <div class="print-break-inside-avoid relative flex gap-3.5 p-3.5 rounded-2xl bg-cream-50/90 dark:bg-stone-900/80 border border-cream-200/80 dark:border-stone-700/80 hover:border-terracotta-400 transition">
+                      <!-- 左側 SVG 烹飪動作圖示與步驟編號 -->
+                      <div class="flex flex-col items-center shrink-0">
+                        <div class="w-12 h-12 rounded-2xl bg-white dark:bg-stone-800 border border-cream-200 dark:border-stone-700 shadow-sm flex items-center justify-center relative">
+                          ${getCookingActionSvg(step.actionType)}
+                          <span class="absolute -top-2 -left-2 w-5 h-5 rounded-full bg-stone-800 dark:bg-terracotta-500 text-white text-[11px] font-bold flex items-center justify-center shadow">
+                            ${step.stepNumber || idx + 1}
+                          </span>
+                        </div>
+                        <span class="mt-1.5 text-[10px] font-semibold text-stone-500 dark:text-stone-400">${escapeHtml(step.duration || '')}</span>
+                      </div>
+
+                      <!-- 右側步驟圖文說明 -->
+                      <div class="flex-1 min-w-0">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                          <h4 class="font-bold text-sm text-stone-900 dark:text-white">
+                            ${escapeHtml(step.title)}
+                          </h4>
+                          
+                          <div class="flex items-center gap-1.5">
+                            <!-- 時間軸跳轉按鈕 -->
+                            ${step.timestamp ? `
+                              <button type="button" onclick="jumpToTimestamp(${step.seconds || 0}, '${escapeHtml(step.timestamp)}')" title="點擊跳轉至此影片片段" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 hover:bg-rose-200 text-rose-700 dark:bg-rose-500/20 dark:hover:bg-rose-500/30 dark:text-rose-300 font-mono text-[11px] font-bold transition cursor-pointer">
+                                ▶ ${escapeHtml(step.timestamp)}
+                              </button>
+                            ` : ''}
+                          </div>
+                        </div>
+
+                        <p class="text-xs sm:text-[13px] text-stone-700 dark:text-stone-300 leading-relaxed mb-2.5">
+                          ${escapeHtml(step.description)}
+                        </p>
+
+                        <!-- 火候溫度視覺條 -->
+                        <div class="flex items-center gap-2 bg-white dark:bg-stone-800 px-2.5 py-1 rounded-lg border border-cream-200/70 dark:border-stone-700">
+                          <span class="text-[11px] font-semibold text-stone-500 dark:text-stone-400 shrink-0">🔥 火候：${escapeHtml(step.heat)}</span>
+                          <div class="flex-1 h-1.5 bg-stone-200 dark:bg-stone-700 rounded-full overflow-hidden">
+                            <div class="h-full ${heatBarColor} rounded-full" style="width: ${heatPct}%"></div>
+                          </div>
+                          <span class="text-[10px] font-mono text-stone-400 shrink-0">${heatPct}%</span>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+
+            <!-- 主廚關鍵筆記 (NotebookLM Key Takeaways) -->
+            <section class="print-break-inside-avoid bg-gradient-to-br from-sage-50 to-cream-100 dark:from-stone-800 dark:to-stone-800/70 rounded-2xl border border-sage-200/80 dark:border-stone-700 p-5 shadow-sm">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="font-serif font-bold text-base text-sage-700 dark:text-emerald-400 flex items-center gap-2">
+                  <span>💡</span> 主廚關鍵筆記與防失敗秘訣
+                </h3>
+                <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/80 dark:bg-stone-900 text-sage-700 dark:text-emerald-400">Key Takeaways</span>
+              </div>
+              <ul class="space-y-2">
+                ${(recipe.chefTips || []).map((tip, i) => `
+                  <li class="flex items-start gap-2.5 text-xs sm:text-[13px] text-stone-700 dark:text-stone-200 bg-white/80 dark:bg-stone-900/70 p-3 rounded-xl border border-sage-100 dark:border-stone-700/70">
+                    <span class="w-5 h-5 rounded-full bg-sage-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">${i + 1}</span>
+                    <span class="leading-relaxed">${escapeHtml(tip)}</span>
+                  </li>
+                `).join('')}
+              </ul>
+            </section>
+
+          </div>
+        </div>
+
+        <!-- 資訊圖表頁尾浮水印 -->
+        <footer class="mt-6 pt-4 border-t border-cream-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400">
+          <span>Generated by ChefNote AI • NotebookLM 風格視覺食譜資訊圖表</span>
+          <span>保留原影片精確食材份量與比例 • 適合 A4 列印進廚房使用</span>
+        </footer>
+      `;
+    }
+
+    // =========================================================================
+    // 10. 雲端食譜庫分類管理與匯出功能
+    // =========================================================================
+    function getSavedRecipes() {
+      return savedRecipesCache.map(item => ({ ...item, category: item.category || '家常熱炒' }));
+    }
+
+    function openSaveCategoryModal() {
+      if (!currentRecipeData) return;
+      document.getElementById('save-recipe-title-input').value = currentRecipeData.title || '';
+      const currentCat = currentRecipeData.category || '家常熱炒';
+      document.getElementById('save-recipe-category-input').value = currentCat;
+
+      // 合併預設分類與既有雲端食譜的自訂分類
+      const existingCats = getSavedRecipes().map(r => r.category).filter(Boolean);
+      const allCats = Array.from(new Set([...DEFAULT_CATEGORIES, ...existingCats]));
+
+      const presetsContainer = document.getElementById('save-category-presets');
+      presetsContainer.innerHTML = allCats.map(cat => `
+        <button type="button" onclick="selectSaveCategoryPreset('${escapeHtml(cat)}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${cat === currentCat ? 'bg-sage-600 text-white border-sage-600' : 'bg-cream-50 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-cream-200 dark:border-stone-700 hover:border-sage-500'}">
+          ${escapeHtml(cat)}
+        </button>
+      `).join('');
+
+      document.getElementById('save-category-modal').classList.remove('hidden');
+    }
+
+    function selectSaveCategoryPreset(cat) {
+      document.getElementById('save-recipe-category-input').value = cat;
+      const buttons = document.querySelectorAll('#save-category-presets button');
+      buttons.forEach(btn => {
+        if (btn.textContent.trim() === cat) {
+          btn.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer bg-sage-600 text-white border-sage-600';
+        } else {
+          btn.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer bg-cream-50 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-cream-200 dark:border-stone-700 hover:border-sage-500';
+        }
+      });
+    }
+
+    function closeSaveCategoryModal() {
+      document.getElementById('save-category-modal').classList.add('hidden');
+    }
+
+    async function confirmSaveWithCategory() {
+      if (!currentRecipeData) return;
+      const newTitle = document.getElementById('save-recipe-title-input').value.trim() || currentRecipeData.title;
+      const chosenCategory = document.getElementById('save-recipe-category-input').value.trim() || '家常熱炒';
+
+      currentRecipeData.title = newTitle;
+      currentRecipeData.category = chosenCategory;
+      currentRecipeData.isSample = false;
+
+      // 若是從內建範例另存新檔，給予獨立 ID
+      if (currentRecipeData.id === 'sample-three-cup-chicken') {
+        currentRecipeData.id = 'recipe-' + Date.now();
+      }
+
+      await persistRecipeToCloud(currentRecipeData);
+      renderInfographic(currentRecipeData);
+      closeSaveCategoryModal();
+      showToast(`☁️ 已將「${newTitle}」歸類儲存至雲端【${chosenCategory}】`, 'success');
+    }
+
+    async function persistRecipeToCloud(recipeObj) {
+      const copy = {
+        ...recipeObj,
+        isSample: false,
+        savedAt: new Date().toLocaleDateString('zh-TW'),
+        updatedAtMs: Date.now()
+      };
+
+      // 先同步更新記憶體快取以確保即時體驗
+      const existsIdx = savedRecipesCache.findIndex(r => r.id === copy.id);
+      if (existsIdx >= 0) {
+        savedRecipesCache[existsIdx] = copy;
+      } else {
+        savedRecipesCache.unshift(copy);
+      }
+      renderSavedRecipesList();
+
+      // 寫入 Firestore 雲端資料庫
+      if (!db || !currentUser) return;
+      try {
+        const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'recipes', copy.id);
+        await setDoc(docRef, copy);
+      } catch (err) {
+        console.error('Save recipe to cloud error:', err);
+        showToast(`雲端寫入失敗：${err.message}`, 'error');
+      }
+    }
+
+    function setLibraryCategoryFilter(cat) {
+      activeCategoryFilter = cat;
+      renderSavedRecipesList();
+    }
+
+    function renderSavedRecipesList() {
+      const container = document.getElementById('saved-recipes-list');
+      const filterContainer = document.getElementById('library-category-filters');
+      const list = getSavedRecipes();
+
+      // 渲染分類篩選膠囊
+      const usedCats = Array.from(new Set(list.map(r => r.category || '家常熱炒')));
+      const filterTabs = ['全部', ...usedCats];
+      if (!filterTabs.includes(activeCategoryFilter)) {
+        activeCategoryFilter = '全部';
+      }
+
+      filterContainer.innerHTML = filterTabs.map(cat => {
+        const count = cat === '全部' ? list.length : list.filter(r => (r.category || '家常熱炒') === cat).length;
+        const isActive = activeCategoryFilter === cat;
+        return `
+          <button type="button" onclick="setLibraryCategoryFilter('${escapeHtml(cat)}')" class="shrink-0 px-2.5 py-1 rounded-full font-semibold transition cursor-pointer ${isActive ? 'bg-terracotta-500 text-white shadow-sm' : 'bg-cream-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-cream-200 dark:hover:bg-stone-700'}">
+            ${escapeHtml(cat)} (${count})
+          </button>
+        `;
+      }).join('');
+
+      const filteredList = activeCategoryFilter === '全部'
+        ? list
+        : list.filter(r => (r.category || '家常熱炒') === activeCategoryFilter);
+
+      if (list.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-6 px-3 rounded-xl border border-dashed border-cream-300 dark:border-stone-700 text-xs text-stone-400">
+            雲端食譜庫目前是空的。<br/>生成或編輯後點擊「更改分類 / 另存」即可同步至雲端！
+          </div>
+        `;
+        return;
+      }
+
+      if (filteredList.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-5 px-3 rounded-xl border border-dashed border-cream-300 dark:border-stone-700 text-xs text-stone-400">
+            此分類目前沒有雲端食譜。
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filteredList.map(item => `
+        <div class="group flex items-center justify-between gap-2 p-2.5 rounded-xl bg-cream-50 dark:bg-stone-800/80 border border-cream-200 dark:border-stone-700 hover:border-terracotta-400 transition">
+          <button type="button" onclick="loadSavedRecipeById('${item.id}')" class="flex-1 text-left min-w-0 cursor-pointer">
+            <div class="flex items-center gap-1.5">
+              <span class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                ${escapeHtml(item.category || '家常熱炒')}
+              </span>
+              <span class="font-bold text-xs text-stone-800 dark:text-stone-100 truncate group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400">
+                ${escapeHtml(item.title)}
+              </span>
+            </div>
+            <div class="text-[10px] text-stone-400 mt-1 flex items-center gap-2">
+              <span>⏱️ ${escapeHtml(item.cookTime)}</span>
+              <span>•</span>
+              <span>☁️ ${escapeHtml(item.savedAt || item.createdAt || '已同步')}</span>
+            </div>
+          </button>
+          <div class="flex items-center gap-0.5 shrink-0">
+            <button type="button" onclick="editSavedRecipeById('${item.id}')" title="編輯此食譜" class="p-1.5 text-stone-400 hover:text-amber-600 rounded-lg transition cursor-pointer">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+            </button>
+            <button type="button" onclick="deleteSavedRecipe('${item.id}')" title="從雲端刪除此食譜" class="p-1.5 text-stone-400 hover:text-rose-500 rounded-lg transition cursor-pointer">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+    async function applyEditedRecipe(alsoSaveToLibrary) {
+      if (!draftEditRecipe) return;
+
+      // 同步基本資訊欄位
+      draftEditRecipe.title = document.getElementById('edit-title').value.trim() || '未命名食譜';
+      draftEditRecipe.category = document.getElementById('edit-category').value.trim() || '家常熱炒';
+      draftEditRecipe.subtitle = document.getElementById('edit-subtitle').value.trim();
+      draftEditRecipe.cookTime = document.getElementById('edit-cookTime').value.trim();
+      draftEditRecipe.servings = document.getElementById('edit-servings').value.trim();
+      draftEditRecipe.difficulty = document.getElementById('edit-difficulty').value.trim();
+      draftEditRecipe.heatLevel = document.getElementById('edit-heatLevel').value.trim();
+      draftEditRecipe.coreFlavorSummary = document.getElementById('edit-coreFlavorSummary').value.trim();
+
+      // 過濾空白食材與秘訣並重新編號步驟
+      ['main', 'aromatics', 'sauce'].forEach(k => {
+        draftEditRecipe.ingredients[k] = (draftEditRecipe.ingredients[k] || []).filter(i => i.name.trim() !== '');
+      });
+      draftEditRecipe.steps = (draftEditRecipe.steps || []).map((s, idx) => ({
+        ...s,
+        stepNumber: idx + 1
+      }));
+      draftEditRecipe.chefTips = (draftEditRecipe.chefTips || []).filter(t => t.trim() !== '');
+
+      currentRecipeData = JSON.parse(JSON.stringify(draftEditRecipe));
+
+      if (alsoSaveToLibrary) {
+        if (currentRecipeData.id === 'sample-three-cup-chicken') {
+          currentRecipeData.id = 'recipe-' + Date.now();
+        }
+        await persistRecipeToCloud(currentRecipeData);
+        showToast(`☁️ 已更新「${currentRecipeData.title}」並同步至雲端【${currentRecipeData.category}】！`, 'success');
+      } else {
+        // 若此食譜原本就存在於雲端食譜庫中，也一併同步更新
+        const list = getSavedRecipes();
+        if (list.some(r => r.id === currentRecipeData.id)) {
+          await persistRecipeToCloud(currentRecipeData);
+        }
+        showToast('✅ 已更新食譜資訊圖表預覽！', 'success');
+      }
+
+      renderInfographic(currentRecipeData);
+      closeEditRecipeModal();
+    }
+
+    async function deleteSavedRecipe(id) {
+      savedRecipesCache = savedRecipesCache.filter(r => r.id !== id);
+      renderSavedRecipesList();
+
+      if (db && currentUser) {
+        try {
+          const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'recipes', id);
+          await deleteDoc(docRef);
+        } catch (err) {
+          console.error('Delete cloud recipe error:', err);
+          showToast(`雲端刪除失敗：${err.message}`, 'error');
+          return;
+        }
+      }
+      showToast('已從雲端食譜庫移除', 'info');
+    }
+
+    function loadSavedRecipeById(id) {
+      const found = getSavedRecipes().find(r => r.id === id);
+      if (found) {
+        currentRecipeData = JSON.parse(JSON.stringify(found));
+        if (found.sourceUrl) {
+          document.getElementById('yt-url-input').value = found.sourceUrl;
+          handleYoutubeUrlChange();
+        }
+        renderInfographic(currentRecipeData);
+        showToast(`已載入【${found.category || '家常熱炒'}】食譜「${found.title}」`, 'info');
+      }
+    }
+
+    function editSavedRecipeById(id) {
+      loadSavedRecipeById(id);
+      openEditRecipeModal();
+    }
+
+    // =========================================================================
+    // 11. 全功能食譜編輯器 (Edit Recipe Modal Logic)
+    // =========================================================================
+    let draftEditRecipe = null;
+
+    function openEditRecipeModal() {
+      if (!currentRecipeData) return;
+      draftEditRecipe = JSON.parse(JSON.stringify(currentRecipeData));
+
+      // 填入基本資訊
+      document.getElementById('edit-title').value = draftEditRecipe.title || '';
+      const cat = draftEditRecipe.category || '家常熱炒';
+      document.getElementById('edit-category').value = cat;
+      const catSelect = document.getElementById('edit-category-select');
+      catSelect.value = DEFAULT_CATEGORIES.includes(cat) ? cat : '其他料理';
+
+      document.getElementById('edit-subtitle').value = draftEditRecipe.subtitle || '';
+      document.getElementById('edit-cookTime').value = draftEditRecipe.cookTime || '';
+      document.getElementById('edit-servings').value = draftEditRecipe.servings || '';
+      document.getElementById('edit-difficulty').value = draftEditRecipe.difficulty || '';
+      document.getElementById('edit-heatLevel').value = draftEditRecipe.heatLevel || '';
+      document.getElementById('edit-coreFlavorSummary').value = draftEditRecipe.coreFlavorSummary || '';
+
+      renderEditIngredientsUI();
+      renderEditStepsUI();
+      renderEditFlavorAndTipsUI();
+
+      switchEditTab('basic');
+      document.getElementById('edit-recipe-modal').classList.remove('hidden');
+    }
+
+    function closeEditRecipeModal() {
+      document.getElementById('edit-recipe-modal').classList.add('hidden');
+      draftEditRecipe = null;
+    }
+
+    function switchEditTab(tabKey) {
+      document.querySelectorAll('.edit-tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(`edit-tab-${tabKey}`).classList.remove('hidden');
+
+      document.querySelectorAll('.edit-tab-btn').forEach(btn => {
+        if (btn.dataset.editTab === tabKey) {
+          btn.className = 'edit-tab-btn px-3.5 py-2 font-bold border-b-2 border-terracotta-500 text-terracotta-600 dark:text-terracotta-400 whitespace-nowrap';
+        } else {
+          btn.className = 'edit-tab-btn px-3.5 py-2 font-medium border-b-2 border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 whitespace-nowrap';
+        }
+      });
+    }
+
+    function renderEditIngredientsUI() {
+      const container = document.getElementById('edit-ingredients-container');
+      const groups = [
+        { key: 'main', label: '🥩 主食材 (Main)', badge: 'bg-terracotta-500' },
+        { key: 'aromatics', label: '🧄 辛香料 (Aromatics)', badge: 'bg-amber-500' },
+        { key: 'sauce', label: '🥣 醃料 / 醬汁 (Seasoning)', badge: 'bg-sage-600' }
+      ];
+
+      if (!draftEditRecipe.ingredients) {
+        draftEditRecipe.ingredients = { main: [], aromatics: [], sauce: [] };
+      }
+
+      container.innerHTML = groups.map(g => {
+        const items = draftEditRecipe.ingredients[g.key] || [];
+        return `
+          <div class="p-4 rounded-2xl bg-cream-50 dark:bg-stone-800/70 border border-cream-200 dark:border-stone-700 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-sm text-stone-800 dark:text-stone-100">${g.label}</span>
+              <button type="button" onclick="addEditIngredientRow('${g.key}')" class="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-700 border border-cream-200 dark:border-stone-600 text-terracotta-600 dark:text-terracotta-300 font-semibold hover:bg-terracotta-50">
+                + 新增項目
+              </button>
+            </div>
+            <div class="space-y-2">
+              ${items.map((item, idx) => `
+                <div class="grid grid-cols-12 gap-2 items-center bg-white dark:bg-stone-900 p-2 rounded-xl border border-cream-200 dark:border-stone-700">
+                  <input type="text" value="${escapeHtml(item.name)}" placeholder="食材名稱" oninput="draftEditRecipe.ingredients['${g.key}'][${idx}].name = this.value" class="col-span-4 bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-lg px-2 py-1.5 font-bold" />
+                  <input type="text" value="${escapeHtml(item.amount)}" placeholder="精確份量" oninput="draftEditRecipe.ingredients['${g.key}'][${idx}].amount = this.value" class="col-span-3 bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-lg px-2 py-1.5 font-mono text-terracotta-700 dark:text-terracotta-300" />
+                  <input type="text" value="${escapeHtml(item.note || '')}" placeholder="處理備註" oninput="draftEditRecipe.ingredients['${g.key}'][${idx}].note = this.value" class="col-span-4 bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-lg px-2 py-1.5 text-stone-500" />
+                  <button type="button" onclick="removeEditIngredientRow('${g.key}', ${idx})" title="刪除" class="col-span-1 text-center text-stone-400 hover:text-rose-500 font-bold">✕</button>
+                </div>
+              `).join('')}
+              ${items.length === 0 ? '<p class="text-stone-400 text-[11px] py-1">目前無項目，可點擊右上角新增。</p>' : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function addEditIngredientRow(groupKey) {
+      draftEditRecipe.ingredients[groupKey].push({ name: '', amount: '', note: '' });
+      renderEditIngredientsUI();
+    }
+
+    function removeEditIngredientRow(groupKey, idx) {
+      draftEditRecipe.ingredients[groupKey].splice(idx, 1);
+      renderEditIngredientsUI();
+    }
+
+    function parseTimestampToSeconds(tsStr) {
+      if (!tsStr) return 0;
+      const parts = tsStr.trim().split(':').map(Number);
+      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+        return parts[0] * 60 + parts[1];
+      }
+      if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+        return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      }
+      return 0;
+    }
+
+    function renderEditStepsUI() {
+      const container = document.getElementById('edit-steps-container');
+      const steps = draftEditRecipe.steps || [];
+
+      container.innerHTML = steps.map((step, idx) => `
+        <div class="p-3.5 rounded-2xl bg-cream-50 dark:bg-stone-800/70 border border-cream-200 dark:border-stone-700 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-terracotta-700 dark:text-terracotta-300">步驟 #${idx + 1}</span>
+            <div class="flex items-center gap-1.5">
+              ${idx > 0 ? `<button type="button" onclick="moveEditStep(${idx}, -1)" class="px-2 py-0.5 rounded bg-white dark:bg-stone-700 border border-cream-200 dark:border-stone-600 text-[11px]">↑ 上移</button>` : ''}
+              ${idx < steps.length - 1 ? `<button type="button" onclick="moveEditStep(${idx}, 1)" class="px-2 py-0.5 rounded bg-white dark:bg-stone-700 border border-cream-200 dark:border-stone-600 text-[11px]">↓ 下移</button>` : ''}
+              <button type="button" onclick="removeEditStepRow(${idx})" class="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-semibold">刪除</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-12 gap-2">
+            <div class="col-span-2 sm:col-span-4">
+              <label class="block text-[10px] text-stone-400 mb-0.5">階段標題</label>
+              <input type="text" value="${escapeHtml(step.title)}" oninput="draftEditRecipe.steps[${idx}].title = this.value" class="w-full bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 rounded-lg px-2.5 py-1.5 font-bold" />
+            </div>
+            <div class="col-span-1 sm:col-span-2">
+              <label class="block text-[10px] text-stone-400 mb-0.5">時間點 (MM:SS)</label>
+              <input type="text" value="${escapeHtml(step.timestamp || '')}" oninput="draftEditRecipe.steps[${idx}].timestamp = this.value; draftEditRecipe.steps[${idx}].seconds = parseTimestampToSeconds(this.value);" class="w-full bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 rounded-lg px-2 py-1.5 font-mono" />
+            </div>
+            <div class="col-span-1 sm:col-span-2">
+              <label class="block text-[10px] text-stone-400 mb-0.5">此步耗時</label>
+              <input type="text" value="${escapeHtml(step.duration || '')}" oninput="draftEditRecipe.steps[${idx}].duration = this.value" class="w-full bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 rounded-lg px-2 py-1.5" />
+            </div>
+            <div class="col-span-1 sm:col-span-2">
+              <label class="block text-[10px] text-stone-400 mb-0.5">火候文字</label>
+              <input type="text" value="${escapeHtml(step.heat || '')}" oninput="draftEditRecipe.steps[${idx}].heat = this.value" class="w-full bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 rounded-lg px-2 py-1.5" />
+            </div>
+            <div class="col-span-1 sm:col-span-2">
+              <label class="block text-[10px] text-stone-400 mb-0.5">動作圖示</label>
+              <select onchange="draftEditRecipe.steps[${idx}].actionType = this.value" class="w-full bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 rounded-lg px-1.5 py-1.5">
+                <option value="prep" ${step.actionType === 'prep' ? 'selected' : ''}>🔪 切配備料</option>
+                <option value="saute" ${step.actionType === 'saute' ? 'selected' : ''}>🍳 爆香乾煎</option>
+                <option value="simmer" ${step.actionType === 'simmer' ? 'selected' : ''}>🍲 小火燉煮</option>
+                <option value="stirfry" ${step.actionType === 'stirfry' ? 'selected' : ''}>🔥 大火快炒</option>
+                <option value="plate" ${step.actionType === 'plate' ? 'selected' : ''}>🍽️ 收汁擺盤</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] text-stone-500 shrink-0">火力強度:</span>
+            <input type="range" min="10" max="100" step="5" value="${step.heatPercent || 50}" oninput="draftEditRecipe.steps[${idx}].heatPercent = Number(this.value); this.nextElementSibling.textContent = this.value + '%';" class="flex-1 accent-terracotta-500" />
+            <span class="font-mono text-[11px] w-9 text-right">${step.heatPercent || 50}%</span>
+          </div>
+
+          <div>
+            <textarea rows="2" oninput="draftEditRecipe.steps[${idx}].description = this.value" class="w-full bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 rounded-xl p-2 leading-relaxed">${escapeHtml(step.description)}</textarea>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function addEditStepRow() {
+      const nextNum = (draftEditRecipe.steps?.length || 0) + 1;
+      draftEditRecipe.steps.push({
+        stepNumber: nextNum,
+        title: `新烹飪步驟 ${nextNum}`,
+        timestamp: '00:00',
+        seconds: 0,
+        duration: '3 分鐘',
+        heat: '中火',
+        heatPercent: 50,
+        actionType: 'saute',
+        description: ''
+      });
+      renderEditStepsUI();
+    }
+
+    function removeEditStepRow(idx) {
+      draftEditRecipe.steps.splice(idx, 1);
+      renderEditStepsUI();
+    }
+
+    function moveEditStep(idx, delta) {
+      const target = idx + delta;
+      if (target < 0 || target >= draftEditRecipe.steps.length) return;
+      const temp = draftEditRecipe.steps[idx];
+      draftEditRecipe.steps[idx] = draftEditRecipe.steps[target];
+      draftEditRecipe.steps[target] = temp;
+      renderEditStepsUI();
+    }
+
+    function renderEditFlavorAndTipsUI() {
+      const slidersContainer = document.getElementById('edit-flavor-sliders');
+      const fp = draftEditRecipe.flavorProfile || { salty: 50, sweet: 50, sour: 30, spicy: 30, umami: 70 };
+      draftEditRecipe.flavorProfile = fp;
+
+      const dims = [
+        { key: 'umami', label: '鮮醇鍋氣 (Umami)' },
+        { key: 'salty', label: '鹹香底蘊 (Salty)' },
+        { key: 'sweet', label: '甘甜回味 (Sweet)' },
+        { key: 'spicy', label: '辛辣刺激 (Spicy)' },
+        { key: 'sour',  label: '微酸解膩 (Sour)' }
+      ];
+
+      slidersContainer.innerHTML = dims.map(d => `
+        <div class="bg-white dark:bg-stone-900 p-3 rounded-xl border border-cream-200 dark:border-stone-700">
+          <div class="flex justify-between font-semibold mb-1">
+            <span>${d.label}</span>
+            <span class="font-mono text-terracotta-600 dark:text-terracotta-400">${fp[d.key] || 0}%</span>
+          </div>
+          <input type="range" min="0" max="100" step="5" value="${fp[d.key] || 0}" oninput="draftEditRecipe.flavorProfile['${d.key}'] = Number(this.value); this.previousElementSibling.lastElementChild.textContent = this.value + '%';" class="w-full accent-terracotta-500" />
+        </div>
+      `).join('');
+
+      const tipsContainer = document.getElementById('edit-tips-container');
+      const tips = draftEditRecipe.chefTips || [];
+      draftEditRecipe.chefTips = tips;
+
+      tipsContainer.innerHTML = tips.map((tip, idx) => `
+        <div class="flex items-start gap-2">
+          <span class="w-6 h-6 rounded-full bg-sage-600 text-white font-bold flex items-center justify-center shrink-0 mt-1.5">${idx + 1}</span>
+          <textarea rows="2" oninput="draftEditRecipe.chefTips[${idx}] = this.value" class="flex-1 bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl p-2">${escapeHtml(tip)}</textarea>
+          <button type="button" onclick="removeEditTipRow(${idx})" class="p-2 text-stone-400 hover:text-rose-500 font-bold">✕</button>
+        </div>
+      `).join('');
+    }
+
+    function addEditTipRow() {
+      draftEditRecipe.chefTips.push('');
+      renderEditFlavorAndTipsUI();
+    }
+
+    function removeEditTipRow(idx) {
+      draftEditRecipe.chefTips.splice(idx, 1);
+      renderEditFlavorAndTipsUI();
+    }
+
+    function loadSampleRecipe(notify = true) {
+      currentRecipeData = JSON.parse(JSON.stringify(SAMPLE_RECIPE));
+      renderInfographic(currentRecipeData);
+      if (notify) {
+        showToast('已載入內建範例：台式經典塔香三杯雞', 'info');
+      }
+    }
+
+    function copyRecipeMarkdown() {
+      if (!currentRecipeData) return;
+      const r = currentRecipeData;
+      const formatList = (arr) => (arr || []).map(i => `- ${i.name}：${i.amount}${i.note ? `（${i.note}）` : ''}`).join('\n');
+      const text = [
+        `【${r.title}】${r.subtitle}`,
+        `時間：${r.cookTime}｜份量：${r.servings}｜難度：${r.difficulty}`,
+        `核心風味：${r.coreFlavorSummary}`,
+        `\n■ 主食材：\n${formatList(r.ingredients?.main)}`,
+        `\n■ 辛香料：\n${formatList(r.ingredients?.aromatics)}`,
+        `\n■ 調味料：\n${formatList(r.ingredients?.sauce)}`,
+        `\n■ 料理步驟：\n${(r.steps || []).map(s => `${s.stepNumber}. [${s.timestamp}] ${s.title}（${s.heat}）：${s.description}`).join('\n')}`,
+        `\n■ 主廚秘訣：\n${(r.chefTips || []).map(t => `• ${t}`).join('\n')}`
+      ].join('\n');
+
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast('已複製完整純文字食譜至剪貼簿！', 'success');
+      } catch {
+        showToast('複製失敗，請手動選取文字', 'error');
+      }
+      document.body.removeChild(textarea);
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    // 將模組內函式掛載至 window 供 HTML 事件屬性呼叫
+    Object.assign(window, {
+      toggleTheme,
+      toggleAutoSaveSetting,
+      saveApiKeyToLocal,
+      updateModelSelection,
+      toggleApiKeyVisibility,
+      handleYoutubeUrlChange,
+      activateYoutubeEmbed,
+      jumpToTimestamp,
+      clearYoutubeInput,
+      switchParseMode,
+      resetTokenUsage,
+      testGeminiConnection,
+      generateRecipeInfographic,
+      openSaveCategoryModal,
+      selectSaveCategoryPreset,
+      closeSaveCategoryModal,
+      confirmSaveWithCategory,
+      setLibraryCategoryFilter,
+      loadSavedRecipeById,
+      editSavedRecipeById,
+      openEditRecipeModal,
+      closeEditRecipeModal,
+      switchEditTab,
+      addEditIngredientRow,
+      removeEditIngredientRow,
+      parseTimestampToSeconds,
+      addEditStepRow,
+      removeEditStepRow,
+      moveEditStep,
+      addEditTipRow,
+      removeEditTipRow,
+      applyEditedRecipe,
+      deleteSavedRecipe,
+      loadSampleRecipe,
+      copyRecipeMarkdown
+    });
+  </script>
+</body>
+</html>
