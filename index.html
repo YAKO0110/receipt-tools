@@ -314,26 +314,31 @@
         </div>
 
         <!-- 雲端同步狀態與完整使用者識別碼 -->
-        <div class="mb-3 px-2.5 py-2 rounded-xl bg-sage-50/80 dark:bg-stone-800/80 border border-sage-100 dark:border-stone-700 flex flex-col gap-1.5 text-[10px]">
+        <div class="mb-3 px-2.5 py-2.5 rounded-xl bg-sage-50/80 dark:bg-stone-800/80 border border-sage-100 dark:border-stone-700 flex flex-col gap-2 text-[10px]">
           <div class="flex items-center justify-between gap-2">
             <span id="cloud-sync-status" class="font-semibold text-sage-700 dark:text-emerald-400 flex items-center gap-1.5">
-              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> 正在連線至雲端資料庫...
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> 正在連線至跨平台雲端...
             </span>
-            <button type="button" onclick="openCloudConfigModal()" class="px-2 py-0.5 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 text-sage-700 dark:text-emerald-300 font-bold hover:bg-sage-600 hover:text-white transition shrink-0 cursor-pointer">
-              ⚙️ 雲端設定
+            <button type="button" onclick="openCloudConfigModal()" title="本機離線環境進階連線設定" class="px-1.5 py-0.5 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 text-stone-500 dark:text-stone-300 font-semibold hover:text-sage-700 transition shrink-0 cursor-pointer">
+              ⚙️ 進階
             </button>
           </div>
-          <div class="text-stone-400 font-mono break-all">
-            雲端帳號 ID：<span id="cloud-user-id-display" class="text-stone-600 dark:text-stone-300 select-all">驗證中...</span>
-          </div>
-          <div class="flex items-center gap-1.5 pt-1 border-t border-sage-200/60 dark:border-stone-700/80">
-            <button type="button" onclick="exportRecipesBackup()" class="flex-1 py-1 px-2 rounded-lg bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 font-semibold hover:border-terracotta-400 transition cursor-pointer">
-              ⬇️ 匯出備份 (.json)
-            </button>
-            <label class="flex-1 py-1 px-2 rounded-lg bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 font-semibold hover:border-terracotta-400 transition cursor-pointer text-center">
-              ⬆️ 匯入還原
-              <input type="file" accept=".json" class="hidden" onchange="importRecipesBackup(event)" />
+
+          <!-- 跨裝置同步空間代碼 (在手機/電腦輸入相同代碼即可自動同步) -->
+          <div class="bg-white dark:bg-stone-900 p-2 rounded-lg border border-sage-200/80 dark:border-stone-700 space-y-1">
+            <label for="sync-space-input" class="block font-bold text-stone-700 dark:text-stone-200">
+              🔑 跨平台同步空間代碼（手機/電腦同碼即自動同步）
             </label>
+            <div class="flex items-center gap-1.5">
+              <input id="sync-space-input" type="text" value="MyChefKitchen" placeholder="輸入專屬空間代碼..." class="flex-1 bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-md px-2 py-1 font-mono text-[11px] font-bold text-terracotta-700 dark:text-terracotta-300 focus:outline-none focus:ring-1 focus:ring-sage-600" />
+              <button type="button" onclick="switchSyncSpace()" class="px-2.5 py-1 rounded-md bg-sage-600 hover:bg-sage-700 text-white font-bold text-[10px] transition shrink-0 cursor-pointer">
+                套用同步
+              </button>
+            </div>
+          </div>
+
+          <div class="text-stone-400 font-mono break-all">
+            連線裝置 ID：<span id="cloud-user-id-display" class="text-stone-600 dark:text-stone-300 select-all">驗證中...</span>
           </div>
         </div>
 
@@ -635,6 +640,7 @@
     let auth = null;
     let currentUser = null;
     let unsubscribeRecipes = null;
+    let currentSyncSpace = 'MyChefKitchen'; // 跨平台同步空間代碼
 
     // Gemini 定價參考 (USD per 1M tokens) 與匯率
     const PRICING_PER_MILLION = {
@@ -772,8 +778,103 @@
 
       if (!firebaseConfig) {
         if (statusEl) {
-          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> 本機模式（點擊右側設定雲端或匯出備份）`;
+          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> 本機未連線（請於線上環境開啟或點右側設定）`;
         }
+        if (uidEl) uidEl.textContent = 'offline-local-session';
+        return;
+      }
+
+      try {
+        if (unsubscribeRecipes) {
+          unsubscribeRecipes();
+          unsubscribeRecipes = null;
+        }
+        if (!firebaseAppInstance) {
+          firebaseAppInstance = initializeApp(firebaseConfig);
+        }
+        db = getFirestore(firebaseAppInstance);
+        auth = getAuth(firebaseAppInstance);
+
+        // 優先使用環境提供的自訂驗證權杖，否則匿名登入
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+
+        currentUser = auth.currentUser;
+        if (!currentUser) return;
+
+        const userId = currentUser.uid;
+        if (statusEl) {
+          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> 跨平台雲端自動備份已連線`;
+        }
+        if (uidEl) {
+          uidEl.textContent = userId;
+        }
+
+        // 若連線前已有剛辨識的食譜，自動補寫入雲端
+        const localUnsynced = [...savedRecipesCache];
+
+        // 使用跨平台共享雲端集合路徑，並於記憶體中依同步空間代碼過濾與排序
+        const recipesColRef = collection(db, 'artifacts', appId, 'public', 'data', 'shared_recipes');
+        unsubscribeRecipes = onSnapshot(
+          recipesColRef,
+          async (snapshot) => {
+            const allCloudRecipes = [];
+            const cloudIds = new Set();
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data();
+              cloudIds.add(docSnap.id);
+              allCloudRecipes.push({
+                ...data,
+                id: docSnap.id,
+                spaceCode: data.spaceCode || 'MyChefKitchen',
+                category: data.category || '家常熱炒'
+              });
+            });
+
+            // 將連線前暫存於畫面的食譜自動補上傳至雲端
+            for (const item of localUnsynced) {
+              if (!cloudIds.has(item.id)) {
+                await persistRecipeToCloud(item);
+              }
+            }
+
+            // 在記憶體中依目前設定的「跨平台同步空間代碼」篩選，並依更新時間排序（最新在前）
+            const filteredBySpace = allCloudRecipes.filter(
+              (r) => (r.spaceCode || 'MyChefKitchen') === currentSyncSpace
+            );
+            filteredBySpace.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+            savedRecipesCache = filteredBySpace;
+            renderSavedRecipesList();
+          },
+          (error) => {
+            console.error('Firestore onSnapshot error:', error);
+            if (statusEl) {
+              statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> 雲端同步異常`;
+            }
+            showToast(`雲端食譜讀取失敗：${error.message}`, 'error');
+          }
+        );
+      } catch (err) {
+        console.error('Cloud init error:', err);
+        if (statusEl) {
+          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> 雲端連線失敗`;
+        }
+        showToast(`雲端初始化失敗：${err.message}`, 'error');
+      }
+    }
+
+    async function switchSyncSpace() {
+      const inputEl = document.getElementById('sync-space-input');
+      const newCode = inputEl.value.trim() || 'MyChefKitchen';
+      inputEl.value = newCode;
+      currentSyncSpace = newCode;
+      activeCategoryFilter = '全部';
+      showToast(`🔄 已切換至跨平台同步空間【${newCode}】，正在自動同步食譜...`, 'info');
+      await initCloudStorage();
+    }
         if (uidEl) uidEl.textContent = 'local-offline-mode';
         return;
       }
@@ -1835,6 +1936,7 @@ ${currentParseMode === 'B' ? `\n【影片說明欄 / 字幕內容】：\n${trans
     async function persistRecipeToCloud(recipeObj) {
       const copy = {
         ...recipeObj,
+        spaceCode: currentSyncSpace,
         isSample: false,
         savedAt: new Date().toLocaleDateString('zh-TW'),
         updatedAtMs: Date.now()
@@ -1849,14 +1951,14 @@ ${currentParseMode === 'B' ? `\n【影片說明欄 / 字幕內容】：\n${trans
       }
       renderSavedRecipesList();
 
-      // 寫入 Firestore 雲端資料庫
+      // 自動寫入跨平台雲端資料庫
       if (!db || !currentUser) return;
       try {
-        const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'recipes', copy.id);
+        const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'shared_recipes', copy.id);
         await setDoc(docRef, copy);
       } catch (err) {
         console.error('Save recipe to cloud error:', err);
-        showToast(`雲端寫入失敗：${err.message}`, 'error');
+        showToast(`雲端自動備份失敗：${err.message}`, 'error');
       }
     }
 
@@ -1987,13 +2089,16 @@ ${currentParseMode === 'B' ? `\n【影片說明欄 / 字幕內容】：\n${trans
 
       if (db && currentUser) {
         try {
-          const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'recipes', id);
+          const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'shared_recipes', id);
           await deleteDoc(docRef);
         } catch (err) {
           console.error('Delete cloud recipe error:', err);
           showToast(`雲端刪除失敗：${err.message}`, 'error');
           return;
         }
+      }
+      showToast('已從雲端同步空間移除', 'info');
+    }
       }
       showToast('已從雲端食譜庫移除', 'info');
     }
@@ -2346,6 +2451,7 @@ ${currentParseMode === 'B' ? `\n【影片說明欄 / 字幕內容】：\n${trans
       openCloudConfigModal,
       closeCloudConfigModal,
       connectCustomCloudConfig,
+      switchSyncSpace,
       exportRecipesBackup,
       importRecipesBackup
     });
