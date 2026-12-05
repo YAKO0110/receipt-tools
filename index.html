@@ -336,6 +336,13 @@
             </div>
           </div>
 
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="syncNow()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">🔄 立即同步</button>
+            <button type="button" onclick="exportLibraryJson()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">⬇️ 匯出備份</button>
+            <button type="button" onclick="document.getElementById('import-file-input').click()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">⬆️ 匯入備份</button>
+            <input id="import-file-input" type="file" accept="application/json,.json" class="hidden" onchange="importLibraryJson(this)" />
+          </div>
+
           <div class="text-stone-400 font-mono break-all">
             連線裝置 ID：<span id="cloud-user-id-display" class="text-stone-600 dark:text-stone-300 select-all">驗證中...</span>
           </div>
@@ -636,6 +643,7 @@
       </div>
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-cream-200 dark:border-stone-800">
+        <button type="button" onclick="disconnectCloud()" class="px-4 py-2 rounded-xl bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 transition mr-auto">中斷連線</button>
         <button type="button" onclick="closeCloudConfigModal()" class="px-4 py-2 rounded-xl bg-cream-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 text-xs font-semibold hover:bg-cream-200 transition">
           關閉
         </button>
@@ -652,6 +660,9 @@
     // =========================================================================
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
     let firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+    if (!firebaseConfig) {
+      try { firebaseConfig = JSON.parse(localStorage.getItem('chefnote_firebase_config') || 'null'); } catch (e) {}
+    }
 
     let firebaseAppInstance = null;
     let db = null;
@@ -837,6 +848,42 @@
       return parts[0] || 0;
     }
 
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    async function callGemini(model, apiKey, body, retries = 1) {
+      for (let i = 0; ; i++) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 120000);
+        try {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify(body),
+            signal: ctrl.signal
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if ([429, 503].includes(res.status) && i < retries) { await sleep(2500 * (i + 1)); continue; }
+            throw new Error(data.error?.message || `API 錯誤 (${res.status})`);
+          }
+          return data;
+        } catch (e) {
+          if (e.name === 'AbortError') throw new Error('請求逾時（120 秒），請稍後重試');
+          throw e;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    function normalizeRecipe(r) {
+      r.ingredients = r.ingredients || {};
+      ['main', 'aromatics', 'sauce'].forEach(k => { if (!Array.isArray(r.ingredients[k])) r.ingredients[k] = []; });
+      r.steps = Array.isArray(r.steps) ? r.steps : [];
+      r.chefTips = Array.isArray(r.chefTips) ? r.chefTips : [];
+      r.flavorProfile = r.flavorProfile || { salty: 50, sweet: 50, sour: 20, spicy: 20, umami: 70 };
+      return r;
+    }
+
     function updateCanvasStatusBadge(text, variant = 'sample') {
       const badge = document.getElementById('canvas-badge-status');
       if (!badge) return;
@@ -932,9 +979,6 @@
       try {
         localStorage.setItem('chefnote_theme', isDark ? 'dark' : 'light');
       } catch (e) {}
-      if (currentRecipeData) {
-        renderInfographic(currentRecipeData);
-      }
     }
 
     function recordTokenUsage(usageMetadata, modelName) {
@@ -991,18 +1035,7 @@
       btn.textContent = '測試中...';
 
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: '回覆 OK 兩字即可' }] }]
-          })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error?.message || `HTTP ${res.status}`);
-        }
+        const data = await callGemini(model, apiKey, { contents: [{ parts: [{ text: '回覆 OK 兩字即可' }] }] });
         recordTokenUsage(data.usageMetadata, model);
         showToast(`連線成功！已驗證 ${model} 可正常使用`, 'success');
       } catch (err) {
@@ -1073,7 +1106,7 @@
           class="w-full h-full"
           src="https://www.youtube.com/embed/${currentVideoId}?start=${Math.max(0, Math.floor(startSeconds))}&autoplay=1&rel=0"
           title="YouTube 食譜教學播放器"
-          frameborder="0"
+          frameborder="0" referrerpolicy="strict-origin-when-cross-origin"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowfullscreen
         ></iframe>
@@ -1133,6 +1166,10 @@
 
       if (currentParseMode === 'A' && !ytUrl) {
         showToast('請輸入 YouTube 料理影片網址，或切換至「模式 B」貼上字幕/食譜文字', 'warning');
+        return;
+      }
+      if (currentParseMode === 'A' && !extractYoutubeVideoId(ytUrl)) {
+        showToast('YouTube 網址格式無法辨識，請確認連結正確', 'warning');
         return;
       }
       if (currentParseMode === 'B' && !transcript) {
@@ -1268,33 +1305,29 @@ ${currentParseMode === 'B' ? `\n以下是食譜字幕與說明內容：\n${trans
       };
 
       try {
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const response = await fetch(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              responseSchema
-            }
-          })
+        const result = await callGemini(model, apiKey, {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: { responseMimeType: 'application/json', responseSchema }
         });
-
-        const result = await response.json();
-        if (!response.ok) {
-          throw new Error(result.error?.message || `API 錯誤 (${response.status})`);
-        }
 
         recordTokenUsage(result.usageMetadata, model);
 
-        const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (result.promptFeedback?.blockReason) {
+          throw new Error(`內容被安全機制攔截（${result.promptFeedback.blockReason}），請改用模式 B。`);
+        }
+        const rawText = (result.candidates?.[0]?.content?.parts || [])
+          .filter(p => p.text && !p.thought).map(p => p.text).join('').trim()
+          .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
         if (!rawText) {
           throw new Error('模型未回傳有效的食譜結構內容，請改用「模式 B」貼上字幕或說明欄重試。');
         }
-
-        const parsedRecipe = JSON.parse(rawText);
+        let parsedRecipe;
+        try {
+          parsedRecipe = normalizeRecipe(JSON.parse(rawText));
+        } catch (e) {
+          throw new Error('模型回傳格式不完整（可能內容過長被截斷），請重試或縮短輸入。');
+        }
         parsedRecipe.id = `recipe-${Date.now()}`;
         parsedRecipe.youtubeUrl = ytUrl;
         parsedRecipe.author = (parsedRecipe.author || '').trim() || 'YouTube 精選主廚';
@@ -1652,6 +1685,12 @@ ${stepsText}
 ■ 主廚秘訣：
 ${tipsText}`;
 
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(md)
+          .then(() => showToast('已複製完整純文字食譜至剪貼簿！', 'success'))
+          .catch(() => showToast('複製失敗，請手動選取文字複製', 'error'));
+        return;
+      }
       const textarea = document.createElement('textarea');
       textarea.value = md;
       textarea.style.position = 'fixed';
@@ -1670,117 +1709,144 @@ ${tipsText}`;
     // =========================================================================
     // 7. 跨平台雲端食譜庫 (背景動態載入 SDK + 分類管理，不阻塞主介面)
     // =========================================================================
+    const LS_RECIPES = 'chefnote_recipes_v2';
+    const LS_PENDING = 'chefnote_pending_v2';
+    const FS_PATH = ['artifacts', appId, 'public', 'data', 'shared_recipes'];
+    let localStore = [];     // 本機完整食譜庫（所有空間），離線也不遺失
+    let pendingOps = {};     // id -> 'set' | 'delete'，待上傳雲端的變更
+    let cloudReady = false;
+    let cloudToken = 0;
+    let deleteArmed = null, deleteTimer = null;
+
+    function lsGet(k, fallback) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn('localStorage 寫入失敗', e); } }
+    function persistLocal() { lsSet(LS_RECIPES, localStore); lsSet(LS_PENDING, pendingOps); }
+
+    function refreshCacheFromStore() {
+      savedRecipesCache = localStore
+        .filter(r => (r.spaceCode || 'MyChefKitchen') === currentSyncSpace)
+        .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      renderSavedRecipesList();
+    }
+
+    function loadLocalLibrary() {
+      localStore = lsGet(LS_RECIPES, []);
+      pendingOps = lsGet(LS_PENDING, {});
+      refreshCacheFromStore();
+    }
+
+    function upsertLocal(rec) {
+      const i = localStore.findIndex(r => r.id === rec.id);
+      if (i >= 0) localStore[i] = rec; else localStore.push(rec);
+    }
+
+    function setCloudStatus(color, text) {
+      const el = document.getElementById('cloud-sync-status');
+      if (!el) return;
+      const c = { amber: 'bg-amber-500', green: 'bg-emerald-500', red: 'bg-rose-500' }[color] || 'bg-amber-500';
+      el.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${c}"></span> ${escapeHtml(text)}`;
+    }
+
+    function updateSyncStatus() {
+      if (!firebaseConfig) return setCloudStatus('amber', '本機模式（資料存於此瀏覽器，點 ⚙️ 連線雲端）');
+      if (!cloudReady) return setCloudStatus('amber', navigator.onLine ? '雲端連線中…' : '離線中，恢復網路後自動同步');
+      const n = Object.keys(pendingOps).length;
+      setCloudStatus(n ? 'amber' : 'green', n ? `已連線，${n} 筆變更待同步` : '雲端已同步');
+    }
+
     async function initCloudStorage() {
-      const statusEl = document.getElementById('cloud-sync-status');
+      const token = ++cloudToken;
       const uidEl = document.getElementById('cloud-user-id-display');
-
+      if (unsubscribeRecipes) { unsubscribeRecipes(); unsubscribeRecipes = null; }
+      cloudReady = false;
       if (!firebaseConfig) {
-        if (statusEl) {
-          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> 單機展示模式（點右側 ⚙️ 可連線雲端）`;
-        }
         if (uidEl) uidEl.textContent = 'offline-local-session';
-        return;
+        return updateSyncStatus();
       }
-
+      updateSyncStatus();
       try {
-        const [appMod, authMod, fsMod] = await Promise.all([
-          import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
-          import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
-          import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
-        ]);
-        firestoreOps = fsMod;
-
-        if (unsubscribeRecipes) {
-          unsubscribeRecipes();
-          unsubscribeRecipes = null;
-        }
-        if (!firebaseAppInstance) {
+        if (!firestoreOps) {
+          const [appMod, authMod, fsMod] = await Promise.all([
+            import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
+            import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
+            import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
+          ]);
+          firestoreOps = fsMod;
           firebaseAppInstance = appMod.initializeApp(firebaseConfig);
-        }
-        db = fsMod.getFirestore(firebaseAppInstance);
-        auth = authMod.getAuth(firebaseAppInstance);
-
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await authMod.signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await authMod.signInAnonymously(auth);
-        }
-
-        currentUser = auth.currentUser;
-        if (!currentUser) return;
-
-        if (statusEl) {
-          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> 跨平台雲端自動備份已連線`;
-        }
-        if (uidEl) {
-          uidEl.textContent = currentUser.uid;
-        }
-
-        const localUnsynced = [...savedRecipesCache];
-        const recipesColRef = fsMod.collection(db, 'artifacts', appId, 'public', 'data', 'shared_recipes');
-
-        unsubscribeRecipes = fsMod.onSnapshot(
-          recipesColRef,
-          async (snapshot) => {
-            const allCloudRecipes = [];
-            const cloudIds = new Set();
-            snapshot.forEach((docSnap) => {
-              const data = docSnap.data();
-              cloudIds.add(docSnap.id);
-              allCloudRecipes.push({
-                ...data,
-                id: docSnap.id,
-                spaceCode: data.spaceCode || 'MyChefKitchen',
-                author: data.author || '未標註作者',
-                category: data.category || '家常熱炒'
-              });
-            });
-
-            for (const item of localUnsynced) {
-              if (!cloudIds.has(item.id)) {
-                await persistRecipeToCloud(item);
-              }
-            }
-
-            const filteredBySpace = allCloudRecipes.filter(
-              (r) => (r.spaceCode || 'MyChefKitchen') === currentSyncSpace
-            );
-            filteredBySpace.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
-            savedRecipesCache = filteredBySpace;
-            renderSavedRecipesList();
-          },
-          (error) => {
-            console.error('Firestore onSnapshot error:', error);
-            if (statusEl) {
-              statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> 雲端同步異常`;
-            }
-            showToast(`雲端食譜讀取失敗：${error.message}`, 'error');
+          db = fsMod.getFirestore(firebaseAppInstance);
+          auth = authMod.getAuth(firebaseAppInstance);
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await authMod.signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            await authMod.signInAnonymously(auth);
           }
-        );
+        }
+        if (token !== cloudToken) return;
+        currentUser = auth.currentUser;
+        if (!currentUser) throw new Error('匿名登入失敗，請確認 Firebase 已啟用 Anonymous 登入');
+        if (uidEl) uidEl.textContent = currentUser.uid;
+
+        const col = firestoreOps.collection(db, ...FS_PATH);
+        const q = firestoreOps.query(col, firestoreOps.where('spaceCode', '==', currentSyncSpace)); // 只下載本空間資料
+        unsubscribeRecipes = firestoreOps.onSnapshot(q, (snap) => {
+          if (token !== cloudToken) return;
+          cloudReady = true;
+          const cloudIds = new Set();
+          snap.forEach(d => {
+            cloudIds.add(d.id);
+            if (pendingOps[d.id]) return; // 本機尚未上傳的修改優先
+            const data = d.data();
+            const old = localStore.find(r => r.id === d.id);
+            if (!old || (data.updatedAtMs || 0) >= (old.updatedAtMs || 0)) {
+              upsertLocal({ ...data, id: d.id, author: data.author || '未標註作者', category: data.category || '家常熱炒' });
+            }
+          });
+          if (!snap.metadata.fromCache) { // 快取快照可能不完整，不據此刪除
+            localStore = localStore.filter(r => r.spaceCode !== currentSyncSpace || cloudIds.has(r.id) || pendingOps[r.id]);
+          }
+          persistLocal();
+          refreshCacheFromStore();
+          flushPending();
+        }, (error) => {
+          console.error('Firestore onSnapshot error:', error);
+          cloudReady = false;
+          setCloudStatus('red', '雲端同步異常');
+          showToast(`雲端食譜讀取失敗：${error.message}`, 'error');
+        });
       } catch (err) {
         console.error('Cloud init error:', err);
-        if (statusEl) {
-          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> 雲端連線失敗`;
-        }
+        setCloudStatus('red', '雲端連線失敗');
         showToast(`雲端初始化失敗：${err.message}`, 'error');
       }
     }
 
-    async function persistRecipeToCloud(recipeObj) {
-      if (!db || !currentUser || !firestoreOps) return false;
-      try {
-        const docRef = firestoreOps.doc(db, 'artifacts', appId, 'public', 'data', 'shared_recipes', recipeObj.id);
-        await firestoreOps.setDoc(docRef, {
-          ...recipeObj,
-          spaceCode: currentSyncSpace,
-          updatedAtMs: Date.now()
-        });
-        return true;
-      } catch (err) {
-        console.error('Persist recipe error:', err);
-        showToast(`雲端寫入失敗：${err.message}`, 'error');
-        return false;
+    async function flushPending() {
+      if (!cloudReady || !db || !firestoreOps) return updateSyncStatus();
+      for (const [id, op] of Object.entries(pendingOps)) {
+        try {
+          const ref = firestoreOps.doc(db, ...FS_PATH, id);
+          if (op === 'delete') {
+            await firestoreOps.deleteDoc(ref);
+          } else {
+            const rec = localStore.find(r => r.id === id);
+            if (rec) await firestoreOps.setDoc(ref, JSON.parse(JSON.stringify(rec)));
+          }
+          delete pendingOps[id];
+        } catch (err) {
+          console.error('Sync error:', err);
+          setCloudStatus('red', '同步失敗，稍後自動重試');
+          showToast(`雲端寫入失敗：${err.message}`, 'error');
+          break;
+        }
       }
+      persistLocal();
+      updateSyncStatus();
+    }
+
+    async function syncNow() {
+      if (!firebaseConfig) return showToast('尚未連線雲端，請點「⚙️ 進階」貼上 Firebase 設定', 'warning');
+      await initCloudStorage();
+      showToast('已重新連線並同步', 'info');
     }
 
     async function saveRecipeToLibrary(recipeObj, silent = false) {
@@ -1795,21 +1861,16 @@ ${tipsText}`;
       cleanCopy.updatedAtMs = Date.now();
       currentRecipeData = cleanCopy;
 
-      const idx = savedRecipesCache.findIndex(r => r.id === cleanCopy.id);
-      if (idx >= 0) {
-        savedRecipesCache[idx] = cleanCopy;
-      } else {
-        savedRecipesCache.unshift(cleanCopy);
-      }
-      renderSavedRecipesList();
+      upsertLocal(cleanCopy);
+      pendingOps[cleanCopy.id] = 'set';
+      persistLocal();
+      refreshCacheFromStore();
+      await flushPending();
 
-      const synced = await persistRecipeToCloud(cleanCopy);
       if (!silent) {
-        if (synced) {
-          showToast(`☁️ 已儲存至雲端【${cleanCopy.author}・${cleanCopy.category}】！`, 'success');
-        } else {
-          showToast(`已暫存至目前工作階段【${cleanCopy.author}・${cleanCopy.category}】`, 'info');
-        }
+        const synced = !pendingOps[cleanCopy.id];
+        showToast(synced ? `☁️ 已儲存並同步【${cleanCopy.author}・${cleanCopy.category}】！`
+                         : `💾 已儲存於本機【${cleanCopy.author}・${cleanCopy.category}】，連線後自動上傳`, synced ? 'success' : 'info');
       }
     }
 
@@ -1820,14 +1881,15 @@ ${tipsText}`;
       currentSyncSpace = newCode;
       activeCategoryFilter = '全部';
       activeAuthorFilter = '全部作者';
-      try {
-        localStorage.setItem('chefnote_sync_space', newCode);
-      } catch (e) {}
-      showToast(`🔄 已切換至跨平台同步空間【${newCode}】，正在自動同步食譜...`, 'info');
+      try { localStorage.setItem('chefnote_sync_space', newCode); } catch (e) {}
+      refreshCacheFromStore();
+      showToast(`🔄 已切換至同步空間【${newCode}】`, 'info');
       await initCloudStorage();
     }
 
     function openCloudConfigModal() {
+      const ta = document.getElementById('custom-cloud-config-input');
+      if (ta && firebaseConfig && !ta.value) ta.value = JSON.stringify(firebaseConfig, null, 2);
       document.getElementById('cloud-config-modal').classList.remove('hidden');
     }
 
@@ -1835,19 +1897,63 @@ ${tipsText}`;
       document.getElementById('cloud-config-modal').classList.add('hidden');
     }
 
-    async function connectCustomCloudConfig() {
+    function connectCustomCloudConfig() {
       const raw = document.getElementById('custom-cloud-config-input').value.trim();
-      if (!raw) {
-        showToast('請先貼上雲端專案設定 JSON', 'warning');
-        return;
-      }
+      if (!raw) return showToast('請先貼上雲端專案設定 JSON', 'warning');
       try {
-        firebaseConfig = JSON.parse(raw);
-        closeCloudConfigModal();
-        showToast('正在連線自訂雲端專案...', 'info');
-        await initCloudStorage();
+        // 允許直接貼 Firebase 控制台的 const firebaseConfig = {...}; 寫法
+        const objText = raw.includes('{') ? raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1) : raw;
+        const cfg = JSON.parse(objText.replace(/([{,]\s*)([A-Za-z_]\w*)\s*:/g, '$1"$2":').replace(/'/g, '"'));
+        if (!cfg.apiKey || !cfg.projectId) throw new Error('缺少 apiKey 或 projectId');
+        localStorage.setItem('chefnote_firebase_config', JSON.stringify(cfg));
+        showToast('設定已儲存，重新載入以連線雲端…', 'success');
+        setTimeout(() => location.reload(), 600);
       } catch (e) {
-        showToast('JSON 格式不正確，請檢查括號與引號', 'error');
+        showToast(`設定格式不正確：${e.message}`, 'error');
+      }
+    }
+
+    function disconnectCloud() {
+      try { localStorage.removeItem('chefnote_firebase_config'); } catch (e) {}
+      showToast('已中斷雲端連線（本機資料保留），重新載入…', 'info');
+      setTimeout(() => location.reload(), 600);
+    }
+
+    function exportLibraryJson() {
+      const blob = new Blob([JSON.stringify({ app: 'ChefNote', exportedAt: new Date().toISOString(), recipes: localStore }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `chefnote-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      showToast(`已匯出 ${localStore.length} 筆食譜備份`, 'success');
+    }
+
+    async function importLibraryJson(input) {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        const list = Array.isArray(data) ? data : data.recipes;
+        if (!Array.isArray(list)) throw new Error('找不到食譜陣列');
+        let n = 0;
+        for (const r of list) {
+          if (!r || !r.title || !Array.isArray(r.steps)) continue;
+          const rec = normalizeRecipe({ ...r, id: r.id || `recipe-${Date.now()}-${n}`, isSample: false });
+          rec.spaceCode = rec.spaceCode || currentSyncSpace;
+          const old = localStore.find(x => x.id === rec.id);
+          if (old && (old.updatedAtMs || 0) >= (rec.updatedAtMs || 0)) continue;
+          upsertLocal(rec);
+          pendingOps[rec.id] = 'set';
+          n++;
+        }
+        persistLocal();
+        refreshCacheFromStore();
+        await flushPending();
+        showToast(`已匯入 ${n} 筆食譜`, 'success');
+      } catch (e) {
+        showToast(`匯入失敗：${e.message}`, 'error');
       }
     }
 
@@ -1892,7 +1998,7 @@ ${tipsText}`;
           ? 'bg-terracotta-500 text-white font-bold shadow-sm'
           : 'bg-cream-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-cream-200 dark:hover:bg-stone-700';
         return `
-          <button type="button" onclick="setLibraryCategoryFilter('${escapeHtml(cat)}')" class="px-2.5 py-1 rounded-full whitespace-nowrap transition cursor-pointer ${cls}">
+          <button type="button" data-v="${escapeHtml(cat)}" onclick="setLibraryCategoryFilter(this.dataset.v)" class="px-2.5 py-1 rounded-full whitespace-nowrap transition cursor-pointer ${cls}">
             ${escapeHtml(cat)} (${count})
           </button>
         `;
@@ -1907,7 +2013,7 @@ ${tipsText}`;
           ? 'bg-amber-600 text-white font-bold shadow-sm'
           : 'bg-amber-50/80 dark:bg-stone-800 text-amber-900 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-stone-700';
         return `
-          <button type="button" onclick="setLibraryAuthorFilter('${escapeHtml(authName)}')" class="px-2.5 py-1 rounded-full whitespace-nowrap transition cursor-pointer ${cls}">
+          <button type="button" data-v="${escapeHtml(authName)}" onclick="setLibraryAuthorFilter(this.dataset.v)" class="px-2.5 py-1 rounded-full whitespace-nowrap transition cursor-pointer ${cls}">
             ${escapeHtml(authName)} (${count})
           </button>
         `;
@@ -1936,7 +2042,7 @@ ${tipsText}`;
 
         return `
           <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border transition ${borderCls}">
-            <button type="button" onclick="loadSavedRecipeById('${escapeHtml(recipe.id)}')" class="flex-1 text-left min-w-0 cursor-pointer">
+            <button type="button" data-v="${escapeHtml(recipe.id)}" onclick="loadSavedRecipeById(this.dataset.v)" class="flex-1 text-left min-w-0 cursor-pointer">
               <div class="flex flex-wrap items-center gap-1 mb-1">
                 <span class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-sage-100 dark:bg-sage-600/30 text-sage-700 dark:text-emerald-300 shrink-0">
                   ${escapeHtml(recipe.category || '家常熱炒')}
@@ -1954,10 +2060,10 @@ ${tipsText}`;
             </button>
 
             <div class="flex items-center gap-1 shrink-0">
-              <button type="button" onclick="editSavedRecipeById('${escapeHtml(recipe.id)}')" title="編輯此食譜" class="p-1.5 rounded-lg text-stone-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-stone-700 transition cursor-pointer">
+              <button type="button" data-v="${escapeHtml(recipe.id)}" onclick="editSavedRecipeById(this.dataset.v)" title="編輯此食譜" class="p-1.5 rounded-lg text-stone-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-stone-700 transition cursor-pointer">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
-              <button type="button" onclick="deleteSavedRecipe('${escapeHtml(recipe.id)}')" title="從雲端移除" class="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-stone-700 transition cursor-pointer">
+              <button type="button" data-v="${escapeHtml(recipe.id)}" onclick="deleteSavedRecipe(this.dataset.v)" title="從雲端移除" class="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-stone-700 transition cursor-pointer">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
               </button>
             </div>
@@ -1969,11 +2075,9 @@ ${tipsText}`;
     function loadSavedRecipeById(id) {
       const found = savedRecipesCache.find(r => r.id === id);
       if (!found) return;
-      currentRecipeData = JSON.parse(JSON.stringify(found));
-      if (found.youtubeUrl) {
-        document.getElementById('yt-url-input').value = found.youtubeUrl;
-        handleYoutubeUrlChange();
-      }
+      currentRecipeData = normalizeRecipe(JSON.parse(JSON.stringify(found)));
+      document.getElementById('yt-url-input').value = found.youtubeUrl || '';
+      handleYoutubeUrlChange();
       renderInfographic(currentRecipeData);
       renderSavedRecipesList();
       updateCanvasStatusBadge(`☁️ 雲端食譜【${found.category || '家常熱炒'}】`, 'cloud');
@@ -1986,20 +2090,20 @@ ${tipsText}`;
     }
 
     async function deleteSavedRecipe(id) {
-      savedRecipesCache = savedRecipesCache.filter(r => r.id !== id);
-      renderSavedRecipesList();
-
-      if (db && currentUser && firestoreOps) {
-        try {
-          const docRef = firestoreOps.doc(db, 'artifacts', appId, 'public', 'data', 'shared_recipes', id);
-          await firestoreOps.deleteDoc(docRef);
-        } catch (err) {
-          console.error('Delete cloud recipe error:', err);
-          showToast(`雲端刪除失敗：${err.message}`, 'error');
-          return;
-        }
+      if (deleteArmed !== id) {
+        deleteArmed = id;
+        clearTimeout(deleteTimer);
+        deleteTimer = setTimeout(() => { deleteArmed = null; }, 3000);
+        showToast('再按一次垃圾桶即可確認刪除', 'warning');
+        return;
       }
-      showToast('已從雲端同步空間移除', 'info');
+      deleteArmed = null;
+      localStore = localStore.filter(r => r.id !== id);
+      pendingOps[id] = 'delete';
+      persistLocal();
+      refreshCacheFromStore();
+      await flushPending();
+      showToast('已刪除食譜', 'info');
     }
 
     // =========================================================================
@@ -2021,7 +2125,7 @@ ${tipsText}`;
       const authorPresetsEl = document.getElementById('save-author-presets');
       if (existingAuthors.length > 0) {
         authorPresetsEl.innerHTML = existingAuthors.map(authName => `
-          <button type="button" onclick="selectPresetAuthor('${escapeHtml(authName)}')" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-50 dark:bg-stone-800 hover:bg-amber-500 hover:text-white text-amber-900 dark:text-amber-300 border border-amber-200/70 dark:border-stone-700 transition cursor-pointer">
+          <button type="button" data-v="${escapeHtml(authName)}" onclick="selectPresetAuthor(this.dataset.v)" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-50 dark:bg-stone-800 hover:bg-amber-500 hover:text-white text-amber-900 dark:text-amber-300 border border-amber-200/70 dark:border-stone-700 transition cursor-pointer">
             👨‍🍳 ${escapeHtml(authName)}
           </button>
         `).join('');
@@ -2072,7 +2176,7 @@ ${tipsText}`;
     // =========================================================================
     function openEditRecipeModal() {
       if (!currentRecipeData) return;
-      editDraft = JSON.parse(JSON.stringify(currentRecipeData));
+      editDraft = normalizeRecipe(JSON.parse(JSON.stringify(currentRecipeData)));
 
       document.getElementById('edit-title').value = editDraft.title || '';
       document.getElementById('edit-author').value = editDraft.author || '';
@@ -2388,13 +2492,19 @@ ${tipsText}`;
       removeEditStepRow,
       addEditTipRow,
       removeEditTipRow,
-      updateEditFlavorLabel
+      updateEditFlavorLabel,
+      syncNow,
+      disconnectCloud,
+      exportLibraryJson,
+      importLibraryJson
     });
 
     initLocalSettings();
-    renderSavedRecipesList();
+    loadLocalLibrary();
     loadSampleRecipe(false);
     initCloudStorage();
+    window.addEventListener('online', () => { cloudReady ? flushPending() : initCloudStorage(); });
+    window.addEventListener('offline', updateSyncStatus);
   </script>
 </body>
 </html>
