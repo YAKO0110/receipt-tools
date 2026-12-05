@@ -314,14 +314,26 @@
         </div>
 
         <!-- 雲端同步狀態與完整使用者識別碼 -->
-        <div class="mb-3 px-2.5 py-1.5 rounded-xl bg-sage-50/80 dark:bg-stone-800/80 border border-sage-100 dark:border-stone-700 flex flex-col gap-0.5 text-[10px]">
-          <div class="flex items-center justify-between">
+        <div class="mb-3 px-2.5 py-2 rounded-xl bg-sage-50/80 dark:bg-stone-800/80 border border-sage-100 dark:border-stone-700 flex flex-col gap-1.5 text-[10px]">
+          <div class="flex items-center justify-between gap-2">
             <span id="cloud-sync-status" class="font-semibold text-sage-700 dark:text-emerald-400 flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> 正在連線至雲端資料庫...
             </span>
+            <button type="button" onclick="openCloudConfigModal()" class="px-2 py-0.5 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 text-sage-700 dark:text-emerald-300 font-bold hover:bg-sage-600 hover:text-white transition shrink-0 cursor-pointer">
+              ⚙️ 雲端設定
+            </button>
           </div>
           <div class="text-stone-400 font-mono break-all">
             雲端帳號 ID：<span id="cloud-user-id-display" class="text-stone-600 dark:text-stone-300 select-all">驗證中...</span>
+          </div>
+          <div class="flex items-center gap-1.5 pt-1 border-t border-sage-200/60 dark:border-stone-700/80">
+            <button type="button" onclick="exportRecipesBackup()" class="flex-1 py-1 px-2 rounded-lg bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 font-semibold hover:border-terracotta-400 transition cursor-pointer">
+              ⬇️ 匯出備份 (.json)
+            </button>
+            <label class="flex-1 py-1 px-2 rounded-lg bg-white dark:bg-stone-900 border border-cream-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 font-semibold hover:border-terracotta-400 transition cursor-pointer text-center">
+              ⬆️ 匯入還原
+              <input type="file" accept=".json" class="hidden" onchange="importRecipesBackup(event)" />
+            </label>
           </div>
         </div>
 
@@ -576,6 +588,37 @@
     </div>
   </div>
 
+  <!-- 7. 雲端資料庫連線設定彈窗 (本機開啟時可手動貼上設定) -->
+  <div id="cloud-config-modal" class="no-print hidden fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-stone-900 rounded-3xl border border-cream-200 dark:border-stone-700 shadow-2xl max-w-md w-full p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-cream-200 dark:border-stone-800 pb-3">
+        <h3 class="font-serif font-bold text-lg text-stone-900 dark:text-white flex items-center gap-2">
+          <span>☁️</span> 雲端同步連線設定
+        </h3>
+        <button type="button" onclick="closeCloudConfigModal()" class="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 font-bold text-sm">✕</button>
+      </div>
+
+      <div class="space-y-2.5 text-xs text-stone-600 dark:text-stone-300">
+        <p class="leading-relaxed">
+          在線上預覽環境會自動連線；若您將網頁下載至本機電腦開啟，可在此貼上您的雲端專案設定 JSON 啟用即時同步，或直接使用「匯出備份 (.json)」保存食譜。
+        </p>
+        <label for="custom-cloud-config-input" class="block font-semibold text-stone-700 dark:text-stone-200">
+          貼上雲端專案設定 (JSON 格式)
+        </label>
+        <textarea id="custom-cloud-config-input" rows="5" placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "..."}' class="w-full bg-cream-50 dark:bg-stone-800 border border-cream-200 dark:border-stone-700 rounded-xl p-3 font-mono text-[11px] text-stone-800 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-sage-600"></textarea>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-cream-200 dark:border-stone-800">
+        <button type="button" onclick="closeCloudConfigModal()" class="px-4 py-2 rounded-xl bg-cream-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 text-xs font-semibold hover:bg-cream-200 transition">
+          關閉
+        </button>
+        <button type="button" onclick="connectCustomCloudConfig()" class="px-4 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-bold shadow-sm transition">
+          立即連線雲端
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -585,8 +628,9 @@
     // 1. 全域狀態、雲端資料庫與常數設定
     // =========================================================================
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+    let firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
 
+    let firebaseAppInstance = null;
     let db = null;
     let auth = null;
     let currentUser = null;
@@ -728,16 +772,22 @@
 
       if (!firebaseConfig) {
         if (statusEl) {
-          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> 單機展示模式（未偵測到雲端設定）`;
+          statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> 本機模式（點擊右側設定雲端或匯出備份）`;
         }
-        if (uidEl) uidEl.textContent = 'offline-session';
+        if (uidEl) uidEl.textContent = 'local-offline-mode';
         return;
       }
 
       try {
-        const app = initializeApp(firebaseConfig);
-        db = getFirestore(app);
-        auth = getAuth(app);
+        if (unsubscribeRecipes) {
+          unsubscribeRecipes();
+          unsubscribeRecipes = null;
+        }
+        if (!firebaseAppInstance) {
+          firebaseAppInstance = initializeApp(firebaseConfig);
+        }
+        db = getFirestore(firebaseAppInstance);
+        auth = getAuth(firebaseAppInstance);
 
         // 優先使用環境提供的自訂驗證權杖，否則匿名登入
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
@@ -757,20 +807,33 @@
           uidEl.textContent = userId;
         }
 
+        // 若本機快取已有剛辨識的食譜，自動合併上傳至雲端
+        const localUnsynced = [...savedRecipesCache];
+
         // 監聽該使用者的私人雲端食譜集合 (嚴格遵守路徑規則與無複合查詢規則)
         const recipesColRef = collection(db, 'artifacts', appId, 'users', userId, 'recipes');
         unsubscribeRecipes = onSnapshot(
           recipesColRef,
-          (snapshot) => {
+          async (snapshot) => {
             const list = [];
+            const cloudIds = new Set();
             snapshot.forEach((docSnap) => {
               const data = docSnap.data();
+              cloudIds.add(docSnap.id);
               list.push({
                 ...data,
                 id: docSnap.id,
                 category: data.category || '家常熱炒'
               });
             });
+
+            // 將連線前暫存於畫面的食譜補寫入雲端
+            for (const item of localUnsynced) {
+              if (!cloudIds.has(item.id)) {
+                await persistRecipeToCloud(item);
+              }
+            }
+
             // 在記憶體中依更新時間排序（最新在前）
             list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
             savedRecipesCache = list;
@@ -790,6 +853,79 @@
           statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> 雲端連線失敗`;
         }
         showToast(`雲端初始化失敗：${err.message}`, 'error');
+      }
+    }
+
+    function openCloudConfigModal() {
+      document.getElementById('cloud-config-modal').classList.remove('hidden');
+    }
+
+    function closeCloudConfigModal() {
+      document.getElementById('cloud-config-modal').classList.add('hidden');
+    }
+
+    async function connectCustomCloudConfig() {
+      const raw = document.getElementById('custom-cloud-config-input').value.trim();
+      if (!raw) {
+        showToast('請先貼上雲端專案設定 JSON', 'warning');
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed.apiKey || !parsed.projectId) {
+          throw new Error('缺少必要的 apiKey 或 projectId 欄位');
+        }
+        firebaseConfig = parsed;
+        firebaseAppInstance = null;
+        closeCloudConfigModal();
+        showToast('正在連線至您的雲端資料庫...', 'info');
+        await initCloudStorage();
+      } catch (err) {
+        showToast(`設定格式錯誤：${err.message}`, 'error');
+      }
+    }
+
+    function exportRecipesBackup() {
+      const list = getSavedRecipes();
+      if (list.length === 0) {
+        showToast('目前食譜庫尚無可匯出的食譜', 'warning');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(list, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `chefnote_recipes_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`✅ 已匯出 ${list.length} 道分類食譜備份檔！`, 'success');
+    }
+
+    async function importRecipesBackup(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const imported = JSON.parse(text);
+        if (!Array.isArray(imported)) {
+          throw new Error('備份檔格式不正確');
+        }
+        for (const item of imported) {
+          if (item && item.title) {
+            await persistRecipeToCloud({
+              ...item,
+              id: item.id || ('recipe-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+              category: item.category || '家常熱炒'
+            });
+          }
+        }
+        showToast(`🎉 成功匯入 ${imported.length} 道食譜！`, 'success');
+      } catch (err) {
+        showToast(`匯入失敗：${err.message}`, 'error');
+      } finally {
+        event.target.value = '';
       }
     }
 
@@ -2206,7 +2342,12 @@ ${currentParseMode === 'B' ? `\n【影片說明欄 / 字幕內容】：\n${trans
       applyEditedRecipe,
       deleteSavedRecipe,
       loadSampleRecipe,
-      copyRecipeMarkdown
+      copyRecipeMarkdown,
+      openCloudConfigModal,
+      closeCloudConfigModal,
+      connectCustomCloudConfig,
+      exportRecipesBackup,
+      importRecipesBackup
     });
   </script>
 </body>
