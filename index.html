@@ -875,6 +875,17 @@
       }
     }
 
+    function explainGeminiError(msg) {
+      const m = String(msg || '');
+      let hint = '';
+      if (/quota|RESOURCE_EXHAUSTED|429|rate/i.test(m)) hint = '額度已用完或請求過於頻繁，請稍後再試，或改用「模式 B」貼上文字。';
+      else if (/private|permission|not.*accessible|PERMISSION_DENIED|403/i.test(m)) hint = '影片可能是私人、會員專屬或有年齡/地區限制，請改用「模式 B」貼上說明欄或字幕。';
+      else if (/token|too long|exceed|length|INVALID_ARGUMENT|400/i.test(m)) hint = '影片可能過長或不受此模型支援，請改用「模式 B」，或換用 gemini-3.5-flash。';
+      else if (/API key|API_KEY|401/i.test(m)) hint = 'API Key 無效，請檢查頂部欄位。';
+      else if (/503|overloaded|unavailable/i.test(m)) hint = '伺服器忙碌，請稍後重試。';
+      return hint ? `${hint}（${m}）` : m;
+    }
+
     function normalizeRecipe(r) {
       r.ingredients = r.ingredients || {};
       ['main', 'aromatics', 'sauce'].forEach(k => { if (!Array.isArray(r.ingredients[k])) r.ingredients[k] = []; });
@@ -1177,6 +1188,10 @@
         return;
       }
 
+      // 統一轉成標準網址（去掉播放清單等參數），提高 Gemini 讀取成功率
+      const vidId = extractYoutubeVideoId(ytUrl);
+      const normUrl = vidId ? `https://www.youtube.com/watch?v=${vidId}` : ytUrl;
+
       const loadingEl = document.getElementById('loading-overlay');
       const canvasEl = document.getElementById('infographic-canvas');
       const genBtn = document.getElementById('generate-btn');
@@ -1195,7 +1210,7 @@
 5. actionType 僅能為 prep、saute、simmer、stirfry、plate 其中之一。`;
 
       const userPromptText = `請解析此料理並輸出結構化食譜資訊圖表資料。
-${ytUrl ? `影片網址：${ytUrl}` : ''}
+${ytUrl ? `影片網址：${normUrl}` : ''}
 ${extraNotes ? `額外需求：${extraNotes}` : '請完整保留原食譜的精確份量與比例。'}
 ${currentParseMode === 'B' ? `\n以下是食譜字幕與說明內容：\n${transcript}` : ''}`;
 
@@ -1203,7 +1218,7 @@ ${currentParseMode === 'B' ? `\n以下是食譜字幕與說明內容：\n${trans
       if (currentParseMode === 'A' && ytUrl) {
         parts.push({
           fileData: {
-            fileUri: ytUrl
+            fileUri: normUrl
           }
         });
       }
@@ -1347,7 +1362,7 @@ ${currentParseMode === 'B' ? `\n以下是食譜字幕與說明內容：\n${trans
         }
       } catch (err) {
         console.error('Generate recipe error:', err);
-        showToast(`解析失敗：${err.message}`, 'error');
+        showToast(`解析失敗：${explainGeminiError(err.message)}`, 'error');
       } finally {
         loadingEl.classList.add('hidden');
         canvasEl.classList.remove('opacity-40', 'pointer-events-none');
