@@ -785,6 +785,889 @@
     };
 
     // =========================================================================
+    // 2. 基礎工具函式 (Toast 提示、HTML 跳脫、時間轉換、徽章狀態)
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-sage-700 text-white border-sage-600',
+        error: 'bg-rose-600 text-white border-rose-500',
+        warning: 'bg-amber-600 text-white border-amber-500',
+        info: 'bg-stone-800 dark:bg-stone-700 text-white border-stone-700'
+      };
+      const icons = {
+        success: '✅',
+        error: '⚠️',
+        warning: '💡',
+        info: 'ℹ️'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl border shadow-xl text-xs font-medium transition-all duration-300 transform translate-y-2 opacity-0 ${styles[type] || styles.info}`;
+      toast.innerHTML = `<span class="text-sm shrink-0">${icons[type] || 'ℹ️'}</span><span class="leading-relaxed">${escapeHtml(message)}</span>`;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function parseTimestampToSeconds(ts) {
+      if (!ts) return 0;
+      const parts = String(ts).trim().split(':').map(n => parseInt(n, 10) || 0);
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      return parts[0] || 0;
+    }
+
+    function updateCanvasStatusBadge(text, variant = 'sample') {
+      const badge = document.getElementById('canvas-badge-status');
+      if (!badge) return;
+      const map = {
+        sample: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
+        ai: 'bg-terracotta-100 text-terracotta-800 dark:bg-terracotta-500/20 dark:text-terracotta-300',
+        cloud: 'bg-sage-100 text-sage-800 dark:bg-sage-600/30 dark:text-emerald-300'
+      };
+      badge.className = `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold ${map[variant] || map.sample}`;
+      badge.textContent = text;
+    }
+
+    // =========================================================================
+    // 3. API Key、模型、Token 統計與主題初始化
+    // =========================================================================
+    function initLocalSettings() {
+      try {
+        const savedKey = localStorage.getItem('chefnote_gemini_api_key') || '';
+        const keyInput = document.getElementById('api-key-input');
+        if (keyInput) keyInput.value = savedKey;
+
+        let savedModel = localStorage.getItem('chefnote_gemini_model') || 'gemini-3.5-flash-lite';
+        if (savedModel.includes('2.5')) {
+          savedModel = 'gemini-3.5-flash-lite';
+          localStorage.setItem('chefnote_gemini_model', savedModel);
+        }
+        const modelSelect = document.getElementById('model-select');
+        if (modelSelect) modelSelect.value = savedModel;
+
+        const savedSpace = localStorage.getItem('chefnote_sync_space');
+        if (savedSpace) {
+          currentSyncSpace = savedSpace;
+          const spaceInput = document.getElementById('sync-space-input');
+          if (spaceInput) spaceInput.value = savedSpace;
+        }
+
+        const savedAutoSave = localStorage.getItem('chefnote_auto_save');
+        if (savedAutoSave !== null) {
+          isAutoSaveEnabledState = savedAutoSave === 'true';
+          const cb = document.getElementById('auto-save-checkbox');
+          const tag = document.getElementById('auto-save-status-tag');
+          if (cb) cb.checked = isAutoSaveEnabledState;
+          if (tag) tag.textContent = isAutoSaveEnabledState ? '已開啟' : '已關閉';
+        }
+
+        const savedTheme = localStorage.getItem('chefnote_theme');
+        if (savedTheme === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+
+        const rawStats = localStorage.getItem('chefnote_token_stats');
+        if (rawStats) {
+          tokenStats = { ...tokenStats, ...JSON.parse(rawStats) };
+        }
+      } catch (e) {
+        console.warn('Local settings init warning:', e);
+      }
+      updateTokenStatsUI();
+    }
+
+    function saveApiKeyToLocal() {
+      const val = document.getElementById('api-key-input').value.trim();
+      try {
+        localStorage.setItem('chefnote_gemini_api_key', val);
+      } catch (e) {}
+    }
+
+    function updateModelSelection() {
+      const val = document.getElementById('model-select').value;
+      try {
+        localStorage.setItem('chefnote_gemini_model', val);
+      } catch (e) {}
+      showToast(`已切換模型為 ${val}`, 'info');
+    }
+
+    function toggleApiKeyVisibility() {
+      const input = document.getElementById('api-key-input');
+      input.type = input.type === 'password' ? 'text' : 'password';
+    }
+
+    function toggleAutoSaveSetting() {
+      const cb = document.getElementById('auto-save-checkbox');
+      const tag = document.getElementById('auto-save-status-tag');
+      isAutoSaveEnabledState = cb.checked;
+      if (tag) tag.textContent = isAutoSaveEnabledState ? '已開啟' : '已關閉';
+      try {
+        localStorage.setItem('chefnote_auto_save', String(isAutoSaveEnabledState));
+      } catch (e) {}
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      try {
+        localStorage.setItem('chefnote_theme', isDark ? 'dark' : 'light');
+      } catch (e) {}
+      if (currentRecipeData) {
+        renderInfographic(currentRecipeData);
+      }
+    }
+
+    function recordTokenUsage(usageMetadata, modelName) {
+      if (!usageMetadata) return;
+      const inTok = usageMetadata.promptTokenCount || 0;
+      const outTok = usageMetadata.candidatesTokenCount || 0;
+      const totalThis = inTok + outTok;
+
+      const price = PRICING_PER_MILLION[modelName] || PRICING_PER_MILLION['gemini-3.5-flash-lite'];
+      const costUsd = (inTok / 1_000_000) * price.input + (outTok / 1_000_000) * price.output;
+
+      tokenStats.lastTokens = totalThis;
+      tokenStats.totalInputTokens += inTok;
+      tokenStats.totalOutputTokens += outTok;
+      tokenStats.totalCostUsd += costUsd;
+
+      try {
+        localStorage.setItem('chefnote_token_stats', JSON.stringify(tokenStats));
+      } catch (e) {}
+      updateTokenStatsUI();
+    }
+
+    function updateTokenStatsUI() {
+      const lastEl = document.getElementById('last-tokens-display');
+      const totalEl = document.getElementById('total-tokens-display');
+      const costEl = document.getElementById('total-cost-display');
+      const totalAll = tokenStats.totalInputTokens + tokenStats.totalOutputTokens;
+      const twd = tokenStats.totalCostUsd * USD_TO_TWD;
+
+      if (lastEl) lastEl.textContent = `${tokenStats.lastTokens.toLocaleString()} tok`;
+      if (totalEl) totalEl.textContent = `${totalAll.toLocaleString()} tok`;
+      if (costEl) costEl.textContent = `$${tokenStats.totalCostUsd.toFixed(4)} (NT$${twd.toFixed(2)})`;
+    }
+
+    function resetTokenUsage() {
+      tokenStats = { lastTokens: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCostUsd: 0 };
+      try {
+        localStorage.removeItem('chefnote_token_stats');
+      } catch (e) {}
+      updateTokenStatsUI();
+      showToast('Token 與費用累計統計已歸零', 'info');
+    }
+
+    async function testGeminiConnection() {
+      const apiKey = document.getElementById('api-key-input').value.trim();
+      const model = document.getElementById('model-select').value;
+      const btn = document.getElementById('test-api-btn');
+      if (!apiKey) {
+        showToast('請先在上方輸入您的 Gemini API Key', 'warning');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '測試中...';
+
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: '回覆 OK 兩字即可' }] }]
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error?.message || `HTTP ${res.status}`);
+        }
+        recordTokenUsage(data.usageMetadata, model);
+        showToast(`連線成功！已驗證 ${model} 可正常使用`, 'success');
+      } catch (err) {
+        showToast(`連線失敗：${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '測試連線';
+      }
+    }
+
+    // =========================================================================
+    // 4. YouTube 網址解析、縮圖預覽與時間軸跳轉播放器
+    // =========================================================================
+    function extractYoutubeVideoId(url) {
+      if (!url) return '';
+      const patterns = [
+        /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/,
+        /[?&]v=([a-zA-Z0-9_-]{11})/
+      ];
+      for (const p of patterns) {
+        const match = url.match(p);
+        if (match && match[1]) return match[1];
+      }
+      return '';
+    }
+
+    function handleYoutubeUrlChange() {
+      const url = document.getElementById('yt-url-input').value.trim();
+      const vid = extractYoutubeVideoId(url);
+      currentVideoId = vid;
+
+      const emptyEl = document.getElementById('yt-empty-placeholder');
+      const thumbBox = document.getElementById('yt-thumbnail-preview');
+      const thumbImg = document.getElementById('yt-thumb-img');
+      const iframeBox = document.getElementById('yt-iframe-wrapper');
+
+      if (!vid) {
+        emptyEl.classList.remove('hidden');
+        thumbBox.classList.add('hidden');
+        iframeBox.classList.add('hidden');
+        iframeBox.innerHTML = '';
+        return;
+      }
+
+      emptyEl.classList.add('hidden');
+      iframeBox.classList.add('hidden');
+      iframeBox.innerHTML = '';
+      thumbImg.src = `https://img.youtube.com/vi/${vid}/hqdefault.jpg`;
+      thumbBox.classList.remove('hidden');
+    }
+
+    function clearYoutubeInput() {
+      document.getElementById('yt-url-input').value = '';
+      handleYoutubeUrlChange();
+    }
+
+    function activateYoutubeEmbed(startSeconds = 0) {
+      if (!currentVideoId) {
+        showToast('請先輸入有效的 YouTube 影片網址', 'warning');
+        return;
+      }
+      const thumbBox = document.getElementById('yt-thumbnail-preview');
+      const iframeBox = document.getElementById('yt-iframe-wrapper');
+      thumbBox.classList.add('hidden');
+      iframeBox.classList.remove('hidden');
+      iframeBox.innerHTML = `
+        <iframe
+          class="w-full h-full"
+          src="https://www.youtube.com/embed/${currentVideoId}?start=${Math.max(0, Math.floor(startSeconds))}&autoplay=1&rel=0"
+          title="YouTube 食譜教學播放器"
+          frameborder="0"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          allowfullscreen
+        ></iframe>
+      `;
+    }
+
+    function jumpToYoutubeTime(seconds) {
+      if (!currentVideoId) {
+        showToast('目前食譜尚未綁定 YouTube 影片連結，請於左側貼上網址即可跳轉播放', 'info');
+        return;
+      }
+      activateYoutubeEmbed(seconds);
+      const container = document.getElementById('yt-player-container');
+      if (container) {
+        container.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    function switchParseMode(mode) {
+      currentParseMode = mode;
+      const btnA = document.getElementById('mode-a-btn');
+      const btnB = document.getElementById('mode-b-btn');
+      const panelA = document.getElementById('mode-a-panel');
+      const panelB = document.getElementById('mode-b-panel');
+
+      const activeCls = 'py-1.5 px-2 rounded-lg text-xs font-semibold transition bg-white dark:bg-stone-700 text-terracotta-700 dark:text-terracotta-300 shadow-sm cursor-pointer';
+      const inactiveCls = 'py-1.5 px-2 rounded-lg text-xs font-medium transition text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 cursor-pointer';
+
+      if (mode === 'A') {
+        btnA.className = activeCls;
+        btnB.className = inactiveCls;
+        panelA.classList.remove('hidden');
+        panelB.classList.add('hidden');
+      } else {
+        btnB.className = activeCls;
+        btnA.className = inactiveCls;
+        panelB.classList.remove('hidden');
+        panelA.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // 5. Gemini API 食譜解析與資訊圖表生成
+    // =========================================================================
+    async function generateRecipeInfographic() {
+      const apiKey = document.getElementById('api-key-input').value.trim();
+      if (!apiKey) {
+        showToast('請先在頂部欄位貼上您的 Gemini API Key！', 'warning');
+        document.getElementById('api-key-input').focus();
+        return;
+      }
+
+      const ytUrl = document.getElementById('yt-url-input').value.trim();
+      const transcript = document.getElementById('transcript-input').value.trim();
+      const extraNotes = document.getElementById('extra-notes-input').value.trim();
+      const model = document.getElementById('model-select').value;
+
+      if (currentParseMode === 'A' && !ytUrl) {
+        showToast('請輸入 YouTube 料理影片網址，或切換至「模式 B」貼上字幕/食譜文字', 'warning');
+        return;
+      }
+      if (currentParseMode === 'B' && !transcript) {
+        showToast('請在下方文字框貼上影片說明欄食譜或字幕內容', 'warning');
+        return;
+      }
+
+      const loadingEl = document.getElementById('loading-overlay');
+      const canvasEl = document.getElementById('infographic-canvas');
+      const genBtn = document.getElementById('generate-btn');
+
+      loadingEl.classList.remove('hidden');
+      canvasEl.classList.add('opacity-40', 'pointer-events-none');
+      genBtn.disabled = true;
+
+      const systemPrompt = `你是一位頂尖美食編輯與資訊圖表設計師（NotebookLM 視覺風格）。
+請分析使用者提供的 YouTube 料理影片或食譜文字，萃取出 100% 精確的食材克數比例、調味料份量、頻道/作者名稱、料理分類，以及分階段烹飪時間軸與五味平衡數值。
+規則：
+1. 全部使用繁體中文輸出。
+2. category 請優先歸類為：家常熱炒、湯品燉煮、麵飯主食、異國料理、烘焙甜點、健康輕食、其他料理 其中之一。
+3. author 請填寫頻道名稱或主廚姓名；若無法辨識則填「YouTube 精選主廚」。
+4. flavorProfile 各項數值為 0 到 100 的整數。
+5. actionType 僅能為 prep、saute、simmer、stirfry、plate 其中之一。`;
+
+      const userPromptText = `請解析此料理並輸出結構化食譜資訊圖表資料。
+${ytUrl ? `影片網址：${ytUrl}` : ''}
+${extraNotes ? `額外需求：${extraNotes}` : '請完整保留原食譜的精確份量與比例。'}
+${currentParseMode === 'B' ? `\n以下是食譜字幕與說明內容：\n${transcript}` : ''}`;
+
+      const parts = [];
+      if (currentParseMode === 'A' && ytUrl) {
+        parts.push({
+          fileData: {
+            fileUri: ytUrl
+          }
+        });
+      }
+      parts.push({ text: userPromptText });
+
+      const responseSchema = {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          author: { type: 'STRING' },
+          category: { type: 'STRING' },
+          subtitle: { type: 'STRING' },
+          cookTime: { type: 'STRING' },
+          servings: { type: 'STRING' },
+          difficulty: { type: 'STRING' },
+          heatLevel: { type: 'STRING' },
+          coreFlavorSummary: { type: 'STRING' },
+          ingredients: {
+            type: 'OBJECT',
+            properties: {
+              main: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    amount: { type: 'STRING' },
+                    note: { type: 'STRING' }
+                  },
+                  required: ['name', 'amount', 'note']
+                }
+              },
+              aromatics: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    amount: { type: 'STRING' },
+                    note: { type: 'STRING' }
+                  },
+                  required: ['name', 'amount', 'note']
+                }
+              },
+              sauce: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    amount: { type: 'STRING' },
+                    note: { type: 'STRING' }
+                  },
+                  required: ['name', 'amount', 'note']
+                }
+              }
+            },
+            required: ['main', 'aromatics', 'sauce']
+          },
+          flavorProfile: {
+            type: 'OBJECT',
+            properties: {
+              salty: { type: 'INTEGER' },
+              sweet: { type: 'INTEGER' },
+              sour: { type: 'INTEGER' },
+              spicy: { type: 'INTEGER' },
+              umami: { type: 'INTEGER' }
+            },
+            required: ['salty', 'sweet', 'sour', 'spicy', 'umami']
+          },
+          steps: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                stepNumber: { type: 'INTEGER' },
+                title: { type: 'STRING' },
+                timestamp: { type: 'STRING' },
+                seconds: { type: 'INTEGER' },
+                duration: { type: 'STRING' },
+                heat: { type: 'STRING' },
+                heatPercent: { type: 'INTEGER' },
+                actionType: { type: 'STRING' },
+                description: { type: 'STRING' }
+              },
+              required: ['stepNumber', 'title', 'timestamp', 'seconds', 'duration', 'heat', 'heatPercent', 'actionType', 'description']
+            }
+          },
+          chefTips: {
+            type: 'ARRAY',
+            items: { type: 'STRING' }
+          }
+        },
+        required: [
+          'title', 'author', 'category', 'subtitle', 'cookTime', 'servings',
+          'difficulty', 'heatLevel', 'coreFlavorSummary', 'ingredients',
+          'flavorProfile', 'steps', 'chefTips'
+        ]
+      };
+
+      try {
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const response = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema
+            }
+          })
+        });
+
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.error?.message || `API 錯誤 (${response.status})`);
+        }
+
+        recordTokenUsage(result.usageMetadata, model);
+
+        const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          throw new Error('模型未回傳有效的食譜結構內容，請改用「模式 B」貼上字幕或說明欄重試。');
+        }
+
+        const parsedRecipe = JSON.parse(rawText);
+        parsedRecipe.id = `recipe-${Date.now()}`;
+        parsedRecipe.youtubeUrl = ytUrl;
+        parsedRecipe.author = (parsedRecipe.author || '').trim() || 'YouTube 精選主廚';
+        parsedRecipe.category = (parsedRecipe.category || '').trim() || '家常熱炒';
+        parsedRecipe.isSample = false;
+
+        currentRecipeData = parsedRecipe;
+        renderInfographic(currentRecipeData);
+
+        if (isAutoSaveEnabledState) {
+          await saveRecipeToLibrary(currentRecipeData, true);
+          updateCanvasStatusBadge(`☁️ 已自動歸檔至【${parsedRecipe.author} / ${parsedRecipe.category}】`, 'cloud');
+          showToast(`✨ 解析完成並已自動備份至雲端【${parsedRecipe.author}・${parsedRecipe.category}】！`, 'success');
+        } else {
+          updateCanvasStatusBadge(`✨ AI 解析完成（${parsedRecipe.category}）`, 'ai');
+          showToast('✨ 食譜資訊圖表已生成！', 'success');
+        }
+      } catch (err) {
+        console.error('Generate recipe error:', err);
+        showToast(`解析失敗：${err.message}`, 'error');
+      } finally {
+        loadingEl.classList.add('hidden');
+        canvasEl.classList.remove('opacity-40', 'pointer-events-none');
+        genBtn.disabled = false;
+      }
+    }
+
+    // =========================================================================
+    // 6. NotebookLM 風格資訊圖表渲染、SVG 五味雷達圖與純文字匯出
+    // =========================================================================
+    function loadSampleRecipe(notify = true) {
+      currentRecipeData = JSON.parse(JSON.stringify(SAMPLE_RECIPE));
+      renderInfographic(currentRecipeData);
+      updateCanvasStatusBadge('✨ 內建精選範例預覽', 'sample');
+      if (notify) {
+        showToast('已載入內建範例「台式經典塔香三杯雞」', 'info');
+      }
+    }
+
+    function toggleIngredientCheck(checkboxEl) {
+      const label = checkboxEl.closest('label');
+      if (!label) return;
+      const textSpan = label.querySelector('.ing-label-text');
+      if (checkboxEl.checked) {
+        textSpan.classList.add('line-through', 'opacity-50');
+      } else {
+        textSpan.classList.remove('line-through', 'opacity-50');
+      }
+    }
+
+    function getStepActionSvg(actionType) {
+      const icons = {
+        prep: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>',
+        saute: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>',
+        simmer: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11h18v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-7Z"/><path d="M2 11h20"/><path d="M8 7V5"/><path d="M12 7V4"/><path d="M16 7V5"/></svg>',
+        stirfry: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="12" r="7"/><path d="M16.5 12H22"/></svg>',
+        plate: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>'
+      };
+      return icons[actionType] || icons.stirfry;
+    }
+
+    function buildFlavorRadarSvg(fp) {
+      const data = {
+        umami: Math.min(100, Math.max(0, fp?.umami ?? 75)),
+        salty: Math.min(100, Math.max(0, fp?.salty ?? 60)),
+        sweet: Math.min(100, Math.max(0, fp?.sweet ?? 50)),
+        spicy: Math.min(100, Math.max(0, fp?.spicy ?? 30)),
+        sour: Math.min(100, Math.max(0, fp?.sour ?? 20))
+      };
+
+      const axes = [
+        { key: 'umami', label: '鮮味', val: data.umami },
+        { key: 'salty', label: '鹹香', val: data.salty },
+        { key: 'sweet', label: '甘甜', val: data.sweet },
+        { key: 'spicy', label: '辛辣', val: data.spicy },
+        { key: 'sour', label: '酸爽', val: data.sour }
+      ];
+
+      const cx = 120;
+      const cy = 115;
+      const maxR = 72;
+      const angleStep = (Math.PI * 2) / 5;
+      const startAngle = -Math.PI / 2;
+
+      const ringPolygons = [0.25, 0.5, 0.75, 1].map(scale => {
+        const pts = axes.map((_, i) => {
+          const ang = startAngle + i * angleStep;
+          const x = cx + maxR * scale * Math.cos(ang);
+          const y = cy + maxR * scale * Math.sin(ang);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(' ');
+        return `<polygon points="${pts}" fill="none" stroke="rgba(168, 162, 158, 0.35)" stroke-width="1" />`;
+      }).join('');
+
+      const axisLines = axes.map((ax, i) => {
+        const ang = startAngle + i * angleStep;
+        const x2 = cx + maxR * Math.cos(ang);
+        const y2 = cy + maxR * Math.sin(ang);
+        const lx = cx + (maxR + 22) * Math.cos(ang);
+        const ly = cy + (maxR + 18) * Math.sin(ang);
+        return `
+          <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(168, 162, 158, 0.35)" stroke-width="1" />
+          <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" class="fill-stone-600 dark:fill-stone-300 text-[10px] font-bold">
+            ${ax.label} ${ax.val}%
+          </text>
+        `;
+      }).join('');
+
+      const valueCoords = axes.map((ax, i) => {
+        const ang = startAngle + i * angleStep;
+        const r = (ax.val / 100) * maxR;
+        return {
+          x: cx + r * Math.cos(ang),
+          y: cy + r * Math.sin(ang)
+        };
+      });
+
+      const valuePolygon = valueCoords.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      const valueDots = valueCoords.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="#D96B43" stroke="#FFFFFF" stroke-width="1.5" />`).join('');
+
+      return `
+        <svg viewBox="0 0 240 230" class="w-full max-w-[240px] mx-auto overflow-visible">
+          ${ringPolygons}
+          ${axisLines}
+          <polygon points="${valuePolygon}" fill="rgba(217, 107, 67, 0.25)" stroke="#D96B43" stroke-width="2.2" stroke-linejoin="round" />
+          ${valueDots}
+        </svg>
+      `;
+    }
+
+    function renderInfographic(recipe) {
+      const canvas = document.getElementById('infographic-canvas');
+      if (!canvas || !recipe) return;
+
+      const renderIngGroup = (title, badgeColor, items) => {
+        if (!items || items.length === 0) return '';
+        return `
+          <div class="space-y-2">
+            <div class="flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full ${badgeColor}"></span>
+              <h4 class="text-xs font-bold tracking-wide text-stone-700 dark:text-stone-200">${title}</h4>
+            </div>
+            <div class="space-y-1.5">
+              ${items.map(item => `
+                <label class="flex items-start gap-2.5 p-2 rounded-xl bg-white dark:bg-stone-800/80 border border-cream-200/80 dark:border-stone-700/70 hover:border-terracotta-300 transition cursor-pointer select-none">
+                  <input type="checkbox" onchange="toggleIngredientCheck(this)" class="mt-0.5 rounded border-stone-300 text-terracotta-600 focus:ring-terracotta-500 cursor-pointer" />
+                  <div class="ing-label-text flex-1 min-w-0 transition">
+                    <div class="flex items-baseline justify-between gap-2">
+                      <span class="font-bold text-xs text-stone-800 dark:text-stone-100">${escapeHtml(item.name)}</span>
+                      <span class="font-mono text-xs font-bold text-terracotta-600 dark:text-terracotta-400 shrink-0">${escapeHtml(item.amount)}</span>
+                    </div>
+                    ${item.note ? `<p class="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 leading-snug">${escapeHtml(item.note)}</p>` : ''}
+                  </div>
+                </label>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      };
+
+      const stepsHtml = (recipe.steps || []).map((step, idx) => {
+        const heatPct = Math.min(100, Math.max(10, step.heatPercent || 50));
+        const heatColor = heatPct >= 75 ? 'bg-rose-500' : heatPct >= 45 ? 'bg-amber-500' : 'bg-sage-600';
+        const sec = typeof step.seconds === 'number' ? step.seconds : parseTimestampToSeconds(step.timestamp);
+
+        return `
+          <div class="print-break-inside-avoid relative pl-8 pb-5 last:pb-0">
+            ${idx < recipe.steps.length - 1 ? '<div class="absolute left-3.5 top-7 bottom-0 w-0.5 bg-cream-300 dark:bg-stone-700"></div>' : ''}
+            <div class="absolute left-0 top-0.5 w-7 h-7 rounded-xl bg-terracotta-500 text-white font-mono font-bold text-xs flex items-center justify-center shadow-sm">
+              ${step.stepNumber || idx + 1}
+            </div>
+
+            <div class="bg-white dark:bg-stone-800/85 rounded-2xl border border-cream-200 dark:border-stone-700/80 p-3.5 shadow-sm hover:border-terracotta-300 transition">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <div class="flex items-center gap-2">
+                  <span class="p-1.5 rounded-lg bg-cream-100 dark:bg-stone-700 text-terracotta-600 dark:text-terracotta-300">
+                    ${getStepActionSvg(step.actionType)}
+                  </span>
+                  <h4 class="font-bold text-sm text-stone-900 dark:text-white">${escapeHtml(step.title)}</h4>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  ${step.timestamp ? `
+                    <button type="button" onclick="jumpToYoutubeTime(${sec})" title="點擊跳轉至此影片時間片段" class="no-print inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 hover:bg-rose-600 hover:text-white font-mono text-[11px] font-bold transition cursor-pointer">
+                      <span>▶</span> ${escapeHtml(step.timestamp)}
+                    </button>
+                  ` : ''}
+                  <span class="px-2 py-0.5 rounded-lg bg-cream-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300 text-[11px] font-semibold">
+                    ⏱ ${escapeHtml(step.duration || '')}
+                  </span>
+                </div>
+              </div>
+
+              <p class="text-xs text-stone-600 dark:text-stone-300 leading-relaxed mb-2.5">
+                ${escapeHtml(step.description)}
+              </p>
+
+              <!-- 火候強度指示條 -->
+              <div class="flex items-center gap-2.5 text-[11px]">
+                <span class="text-stone-400 shrink-0">🔥 火候：</span>
+                <span class="font-semibold text-stone-700 dark:text-stone-200 shrink-0">${escapeHtml(step.heat || '中火')}</span>
+                <div class="flex-1 h-1.5 bg-cream-200 dark:bg-stone-700 rounded-full overflow-hidden">
+                  <div class="h-full ${heatColor} rounded-full" style="width: ${heatPct}%"></div>
+                </div>
+                <span class="font-mono text-[10px] text-stone-400 shrink-0">${heatPct}%</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const tipsHtml = (recipe.chefTips || []).map(tip => `
+        <li class="flex items-start gap-2 text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
+          <span class="text-amber-500 font-bold mt-0.5">✦</span>
+          <span>${escapeHtml(tip)}</span>
+        </li>
+      `).join('');
+
+      canvas.innerHTML = `
+        <!-- 頂部視覺標題與分類標籤 -->
+        <header class="border-b border-cream-300/80 dark:border-stone-800 pb-5 mb-6">
+          <div class="flex flex-wrap items-center gap-2 mb-2.5">
+            <button type="button" onclick="openSaveCategoryModal()" title="點擊更改料理分類或作者" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-sage-100 dark:bg-sage-600/30 text-sage-800 dark:text-emerald-300 hover:bg-sage-200 transition cursor-pointer">
+              <span>🗂️</span> ${escapeHtml(recipe.category || '家常熱炒')} <span class="opacity-60">✎</span>
+            </button>
+            <button type="button" onclick="openSaveCategoryModal()" title="點擊更改作者或頻道名稱" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 hover:bg-amber-200 transition cursor-pointer">
+              <span>👨‍🍳</span> ${escapeHtml(recipe.author || '未標註作者')} <span class="opacity-60">✎</span>
+            </button>
+            <span class="text-[11px] font-mono text-stone-400 ml-auto">ChefNote Visual Card</span>
+          </div>
+
+          <h2 class="font-serif font-black text-2xl sm:text-3xl text-stone-900 dark:text-white tracking-tight leading-snug">
+            ${escapeHtml(recipe.title)}
+          </h2>
+          <p class="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-1.5 font-medium">
+            ${escapeHtml(recipe.subtitle || '')}
+          </p>
+
+          <!-- 四大核心數據膠囊卡片 (Bento Header Stats) -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-4">
+            <div class="bg-white dark:bg-stone-800/90 rounded-2xl p-3 border border-cream-200 dark:border-stone-700/80">
+              <div class="text-[10px] font-semibold text-stone-400 uppercase">總料理時間</div>
+              <div class="font-bold text-sm text-stone-800 dark:text-stone-100 mt-0.5">⏱ ${escapeHtml(recipe.cookTime || '-')}</div>
+            </div>
+            <div class="bg-white dark:bg-stone-800/90 rounded-2xl p-3 border border-cream-200 dark:border-stone-700/80">
+              <div class="text-[10px] font-semibold text-stone-400 uppercase">食譜份量</div>
+              <div class="font-bold text-sm text-stone-800 dark:text-stone-100 mt-0.5">🍽️ ${escapeHtml(recipe.servings || '-')}</div>
+            </div>
+            <div class="bg-white dark:bg-stone-800/90 rounded-2xl p-3 border border-cream-200 dark:border-stone-700/80">
+              <div class="text-[10px] font-semibold text-stone-400 uppercase">操作難度</div>
+              <div class="font-bold text-sm text-stone-800 dark:text-stone-100 mt-0.5">🎯 ${escapeHtml(recipe.difficulty || '-')}</div>
+            </div>
+            <div class="bg-white dark:bg-stone-800/90 rounded-2xl p-3 border border-cream-200 dark:border-stone-700/80">
+              <div class="text-[10px] font-semibold text-stone-400 uppercase">火候節奏</div>
+              <div class="font-bold text-xs text-terracotta-700 dark:text-terracotta-300 mt-0.5 leading-snug">🔥 ${escapeHtml(recipe.heatLevel || '-')}</div>
+            </div>
+          </div>
+        </header>
+
+        <!-- Bento Grid 主內容區 -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          
+          <!-- 左側欄：精準備料清單 + 五味風味雷達圖 (5 欄) -->
+          <div class="xl:col-span-5 space-y-5">
+            <!-- 精準食材清單 -->
+            <section class="print-break-inside-avoid bg-cream-100/80 dark:bg-stone-800/40 rounded-2xl p-4 border border-cream-200 dark:border-stone-800 space-y-4">
+              <div class="flex items-center justify-between border-b border-cream-200 dark:border-stone-700 pb-2">
+                <h3 class="font-serif font-bold text-base text-stone-900 dark:text-white flex items-center gap-1.5">
+                  <span>⚖️</span> 精準備料與比例清單
+                </h3>
+                <span class="text-[10px] text-stone-400">可點擊勾選備料</span>
+              </div>
+              ${renderIngGroup('主食材與蛋白質', 'bg-terracotta-500', recipe.ingredients?.main)}
+              ${renderIngGroup('辛香料與配菜', 'bg-sage-600', recipe.ingredients?.aromatics)}
+              ${renderIngGroup('醬汁與調味料', 'bg-amber-500', recipe.ingredients?.sauce)}
+            </section>
+
+            <!-- 五味風味平衡圖譜 -->
+            <section class="print-break-inside-avoid bg-white dark:bg-stone-800/60 rounded-2xl p-4 border border-cream-200 dark:border-stone-800">
+              <h3 class="font-serif font-bold text-base text-stone-900 dark:text-white mb-1 flex items-center gap-1.5">
+                <span>🧭</span> 五味風味平衡圖譜
+              </h3>
+              <p class="text-[11px] text-stone-500 dark:text-stone-400 mb-2">視覺化呈現本道料理的味覺重心分布</p>
+              ${buildFlavorRadarSvg(recipe.flavorProfile)}
+            </section>
+          </div>
+
+          <!-- 右側欄：核心風味摘要 + 圖解烹飪時間軸 + 主廚秘訣 (7 欄) -->
+          <div class="xl:col-span-7 space-y-5">
+            <!-- NotebookLM 風格核心摘要卡片 -->
+            <section class="print-break-inside-avoid bg-gradient-to-br from-terracotta-50 to-amber-50/70 dark:from-terracotta-500/15 dark:to-amber-500/10 rounded-2xl p-4 border border-terracotta-200/80 dark:border-terracotta-500/30">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-terracotta-700 dark:text-terracotta-300 mb-1">
+                📌 核心風味與料理邏輯摘要
+              </div>
+              <p class="text-xs sm:text-sm text-stone-800 dark:text-stone-200 leading-relaxed font-medium">
+                ${escapeHtml(recipe.coreFlavorSummary || '')}
+              </p>
+            </section>
+
+            <!-- 視覺化烹飪步驟時間軸 -->
+            <section class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="font-serif font-bold text-base text-stone-900 dark:text-white flex items-center gap-1.5">
+                  <span>👨‍🍳</span> 分階段烹飪流程圖解
+                </h3>
+                <span class="text-[11px] text-stone-400">共 ${(recipe.steps || []).length} 個關鍵步驟</span>
+              </div>
+              <div class="pt-1">
+                ${stepsHtml}
+              </div>
+            </section>
+
+            <!-- 主廚關鍵防失敗秘訣 -->
+            <section class="print-break-inside-avoid bg-amber-50/80 dark:bg-stone-800/70 rounded-2xl p-4 border border-amber-200/80 dark:border-stone-700 space-y-2.5">
+              <h3 class="font-serif font-bold text-sm text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                <span>💡</span> 主廚關鍵筆記與防失敗秘訣
+              </h3>
+              <ul class="space-y-1.5">
+                ${tipsHtml}
+              </ul>
+            </section>
+          </div>
+
+        </div>
+      `;
+    }
+
+    function copyRecipeMarkdown() {
+      if (!currentRecipeData) return;
+      const r = currentRecipeData;
+      const formatIngs = (arr) => (arr || []).map(i => `- ${i.name}：${i.amount}${i.note ? `（${i.note}）` : ''}`).join('\n');
+      const stepsText = (r.steps || []).map(s => `${s.stepNumber}. [${s.timestamp || ''}] ${s.title}（${s.heat} / ${s.duration}）：${s.description}`).join('\n');
+      const tipsText = (r.chefTips || []).map(t => `- ${t}`).join('\n');
+
+      const md = `【${r.title}】
+作者/頻道：${r.author || '未標註'} | 分類：${r.category || '家常熱炒'}
+特色：${r.subtitle || ''}
+時間：${r.cookTime} | 份量：${r.servings} | 難度：${r.difficulty}
+
+■ 核心風味摘要：
+${r.coreFlavorSummary}
+
+■ 主食材：
+${formatIngs(r.ingredients?.main)}
+
+■ 辛香料與配菜：
+${formatIngs(r.ingredients?.aromatics)}
+
+■ 醬汁與調味：
+${formatIngs(r.ingredients?.sauce)}
+
+■ 烹飪步驟：
+${stepsText}
+
+■ 主廚秘訣：
+${tipsText}`;
+
+      const textarea = document.createElement('textarea');
+      textarea.value = md;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast('已複製完整純文字食譜至剪貼簿！', 'success');
+      } catch (e) {
+        showToast('複製失敗，請手動選取文字複製', 'error');
+      }
+      document.body.removeChild(textarea);
+    }
+
+    // =========================================================================
     // 7. 跨平台雲端食譜庫 (背景動態載入 SDK + 分類管理，不阻塞主介面)
     // =========================================================================
     async function initCloudStorage() {
