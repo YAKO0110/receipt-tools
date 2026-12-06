@@ -337,6 +337,8 @@
           </div>
 
           <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="openBrowsePage()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">📚 瀏覽網頁</button>
+            <button type="button" onclick="exportBrowsePage()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">🌐 匯出網頁</button>
             <button type="button" onclick="syncNow()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">🔄 立即同步</button>
             <button type="button" onclick="exportLibraryJson()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">⬇️ 匯出備份</button>
             <button type="button" onclick="document.getElementById('import-file-input').click()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">⬆️ 匯入備份</button>
@@ -364,7 +366,7 @@
           </div>
         </div>
 
-        <div id="saved-recipes-list" class="space-y-2 max-h-64 overflow-y-auto pr-1">
+        <div id="saved-recipes-list" class="space-y-2 max-h-[28rem] overflow-y-auto pr-1">
           <!-- 由 JS 動態渲染雲端食譜 -->
         </div>
       </section>
@@ -1934,6 +1936,32 @@ ${tipsText}`;
       setTimeout(() => location.reload(), 600);
     }
 
+    function buildBrowseHtml() {
+      const list = savedRecipesCache.filter(r => !r.isSample);
+      if (!list.length) { showToast('食譜庫目前沒有可瀏覽的食譜', 'warning'); return null; }
+      const json = JSON.stringify(list).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
+      return '<!DOCTYPE html><html lang="zh-Hant">' + document.getElementById('browse-tpl').innerHTML.replace('/*DATA*/[]', () => json) + '</html>';
+    }
+
+    function openBrowsePage() {
+      const html = buildBrowseHtml();
+      if (!html) return;
+      const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      if (!window.open(url, '_blank')) showToast('瀏覽器擋住了新分頁，請允許彈出視窗後再試', 'warning');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    function exportBrowsePage() {
+      const html = buildBrowseHtml();
+      if (!html) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      a.download = 'chefnote-browse.html';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      showToast('已匯出獨立瀏覽網頁，可直接開啟或上傳到 GitHub Pages', 'success');
+    }
+
     function exportLibraryJson() {
       const blob = new Blob([JSON.stringify({ app: 'ChefNote', exportedAt: new Date().toISOString(), recipes: localStore }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -2055,9 +2083,19 @@ ${tipsText}`;
           ? 'border-terracotta-400 bg-terracotta-50/40 dark:bg-terracotta-500/10'
           : 'border-cream-200 dark:border-stone-700/80 bg-cream-50/60 dark:bg-stone-800/60 hover:border-sage-400';
 
+        const vid = extractYoutubeVideoId(recipe.youtubeUrl || '');
+        const thumb = vid
+          ? `<img src="https://img.youtube.com/vi/${escapeHtml(vid)}/mqdefault.jpg" loading="lazy" alt="" referrerpolicy="no-referrer" class="w-24 h-14 object-cover rounded-lg shrink-0 bg-stone-200 dark:bg-stone-700" onerror="this.style.visibility='hidden'">`
+          : `<div class="w-24 h-14 rounded-lg shrink-0 bg-cream-200 dark:bg-stone-700 flex items-center justify-center text-xl">🍳</div>`;
+        const ytLink = vid
+          ? `<a href="https://www.youtube.com/watch?v=${escapeHtml(vid)}" target="_blank" rel="noopener noreferrer" title="在 YouTube 開啟影片" class="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-stone-700 transition cursor-pointer"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></a>`
+          : '';
+
         return `
           <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border transition ${borderCls}">
-            <button type="button" data-v="${escapeHtml(recipe.id)}" onclick="loadSavedRecipeById(this.dataset.v)" class="flex-1 text-left min-w-0 cursor-pointer">
+            <button type="button" data-v="${escapeHtml(recipe.id)}" onclick="loadSavedRecipeById(this.dataset.v, true)" class="flex-1 text-left min-w-0 cursor-pointer flex items-center gap-2.5">
+              ${thumb}
+              <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1 mb-1">
                 <span class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-sage-100 dark:bg-sage-600/30 text-sage-700 dark:text-emerald-300 shrink-0">
                   ${escapeHtml(recipe.category || '家常熱炒')}
@@ -2066,15 +2104,17 @@ ${tipsText}`;
                   👨‍🍳 ${escapeHtml(recipe.author || '未標註作者')}
                 </span>
               </div>
-              <div class="font-bold text-xs text-stone-800 dark:text-stone-100 truncate">
+              <div class="font-bold text-xs text-stone-800 dark:text-stone-100 line-clamp-2">
                 ${escapeHtml(recipe.title)}
               </div>
               <div class="text-[10px] text-stone-400 truncate mt-0.5">
                 ${escapeHtml(recipe.cookTime || '')} • ${escapeHtml(recipe.servings || '')}
               </div>
+              </div>
             </button>
 
             <div class="flex items-center gap-1 shrink-0">
+              ${ytLink}
               <button type="button" data-v="${escapeHtml(recipe.id)}" onclick="editSavedRecipeById(this.dataset.v)" title="編輯此食譜" class="p-1.5 rounded-lg text-stone-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-stone-700 transition cursor-pointer">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
@@ -2087,7 +2127,7 @@ ${tipsText}`;
       }).join('');
     }
 
-    function loadSavedRecipeById(id) {
+    function loadSavedRecipeById(id, scroll = false) {
       const found = savedRecipesCache.find(r => r.id === id);
       if (!found) return;
       currentRecipeData = normalizeRecipe(JSON.parse(JSON.stringify(found)));
@@ -2097,6 +2137,7 @@ ${tipsText}`;
       renderSavedRecipesList();
       updateCanvasStatusBadge(`☁️ 雲端食譜【${found.category || '家常熱炒'}】`, 'cloud');
       showToast(`已載入「${found.title}」`, 'info');
+      if (scroll) document.getElementById('infographic-canvas')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function editSavedRecipeById(id) {
@@ -2509,6 +2550,8 @@ ${tipsText}`;
       removeEditTipRow,
       updateEditFlavorLabel,
       syncNow,
+      openBrowsePage,
+      exportBrowsePage,
       disconnectCloud,
       exportLibraryJson,
       importLibraryJson
@@ -2521,5 +2564,103 @@ ${tipsText}`;
     window.addEventListener('online', () => { cloudReady ? flushPending() : initCloudStorage(); });
     window.addEventListener('offline', updateSyncStatus);
   </script>
+<template id="browse-tpl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChefNote 食譜瀏覽</title>
+<style>
+:root{--bg:#faf7f2;--fg:#2b2622;--card:#fff;--mut:#8a8178;--bd:#e8e1d6;--ac:#c4623f}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f1ea;--card:#292524;--mut:#a8a29e;--bd:#44403c;--ac:#e8845f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,"Noto Sans TC",sans-serif}
+header{position:sticky;top:0;background:var(--bg);padding:14px 16px 10px;border-bottom:1px solid var(--bd);z-index:5}
+h1{margin:0 0 8px;font-size:18px}
+input[type=search]{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font:inherit}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 0}
+.chip{border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:99px;padding:3px 11px;font-size:12px;white-space:nowrap;cursor:pointer}
+.chip.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;padding:16px;max-width:1200px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;overflow:hidden;cursor:pointer}
+.card:hover{border-color:var(--ac)}
+.th{position:relative;aspect-ratio:16/9;background:var(--bd);display:flex;align-items:center;justify-content:center;font-size:36px}
+.th img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cb{padding:10px 12px}.cb b{display:block;margin:4px 0}
+.m{color:var(--mut);font-size:12px}
+.tag{display:inline-block;font-size:11px;padding:0 7px;border-radius:5px;background:var(--bd);margin-right:4px}
+dialog{width:min(760px,94vw);max-height:90vh;border:1px solid var(--bd);border-radius:16px;background:var(--bg);color:var(--fg);padding:0}
+dialog::backdrop{background:#0008}
+.dc{padding:18px 20px 24px}
+a{color:var(--ac)}
+h3{margin:18px 0 6px;font-size:14px;border-left:3px solid var(--ac);padding-left:8px}
+li{margin:4px 0}
+.x{float:right;border:0;background:none;color:var(--fg);font-size:24px;cursor:pointer}
+.empty{grid-column:1/-1;text-align:center;color:var(--mut);padding:40px}
+.pb{float:right;margin-right:8px;font:inherit;font-size:12px;border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:8px;padding:3px 10px;cursor:pointer}
+.vi{display:block;width:100%;max-width:480px;border-radius:10px;margin-bottom:6px}
+@page{size:landscape;margin:8mm}
+#pv{position:absolute;left:-99999px;top:0;width:265mm;column-count:3;column-gap:7mm;font-size:9pt;line-height:1.35;color:#000;background:#fff}
+#pv h2{column-span:all;font-size:1.6em;margin:0}
+#pv>.m{column-span:all;font-size:.9em}
+#pv h3{margin:.7em 0 .2em;font-size:1.05em}
+#pv p{margin:.3em 0}
+#pv ul,#pv ol{margin:.2em 0;padding-left:1.3em}
+#pv li{margin:.15em 0}
+#pv .m{font-size:.9em}
+#pv .vi{width:100%;max-width:none;max-height:48mm;object-fit:cover;margin-bottom:3px}
+#pv .x,#pv .pb{display:none}
+@media print{
+:root{--bg:#fff;--fg:#000;--bd:#ccc;--ac:#000;--mut:#555;--card:#fff}
+header,main,dialog{display:none!important}
+#pv{position:static;left:auto;width:auto}
+body{background:#fff;color:#000;font-size:12pt}
+.x,.pb{display:none}
+a{color:#000;text-decoration:none}
+.vl a::after{content:" " attr(href);font-size:8pt;color:#555;word-break:break-all}
+li,h3,.vi{break-inside:avoid}
+h3{break-after:avoid}
+}
+</style>
+<header><h1>🍳 ChefNote 食譜瀏覽 <span class="m" id="n"></span></h1><input type="search" id="q" placeholder="搜尋食譜、作者、食材…"><div id="f"></div></header>
+<main id="g"></main><dialog id="d"><div class="dc" id="dc"></div></dialog><div id="pv"></div>
+<script>
+const R=/*DATA*/[];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const vid=u=>{const m=String(u||'').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|embed\/|shorts\/|[?&]v=)([\w-]{11})/);return m?m[1]:''};
+const F={category:'全部',author:'全部'};
+function draw(){
+  $('#f').innerHTML=['category','author'].map(k=>'<div class="chips">'+['全部',...new Set(R.map(r=>r[k]||'未分類'))].map(v=>`<button class="chip ${F[k]===v?'on':''}" data-k="${k}" data-v="${esc(v)}">${esc(v)}</button>`).join('')+'</div>').join('');
+  const q=$('#q').value.trim().toLowerCase();
+  const hit=R.map((r,i)=>[r,i]).filter(([r])=>(F.category==='全部'||(r.category||'未分類')===F.category)&&(F.author==='全部'||(r.author||'未分類')===F.author)&&(!q||JSON.stringify([r.title,r.author,r.category,r.subtitle,r.ingredients]).toLowerCase().includes(q)));
+  $('#n').textContent=`（${hit.length}/${R.length}）`;
+  $('#g').innerHTML=hit.length?hit.map(([r,i])=>{const v=vid(r.youtubeUrl);return `<div class="card" data-i="${i}"><div class="th">🍳${v?`<img loading="lazy" src="https://img.youtube.com/vi/${v}/mqdefault.jpg" alt="" onerror="this.remove()">`:''}</div><div class="cb"><span class="tag">${esc(r.category)}</span><span class="tag">👨‍🍳 ${esc(r.author)}</span><b>${esc(r.title)}</b><div class="m">${esc(r.cookTime)} • ${esc(r.servings)}${v?` • <a href="https://www.youtube.com/watch?v=${v}" target="_blank" rel="noopener">▶ YouTube</a>`:''}</div></div></div>`}).join(''):'<div class="empty">沒有符合的食譜</div>';
+}
+function show(i){
+  const r=R[i],v=vid(r.youtubeUrl),ing=r.ingredients||{};
+  const grp=[['main','主食材'],['aromatics','辛香料與配料'],['sauce','醬料與調味']];
+  $('#dc').innerHTML=`<button class="x" onclick="$('#d').close()">×</button><button class="pb" onclick="printRecipe()">🖨️ 列印 / 預覽</button><h2 style="margin:0">${esc(r.title)}</h2><div class="m">${esc(r.subtitle)}</div>
+  <p><span class="tag">${esc(r.category)}</span><span class="tag">👨‍🍳 ${esc(r.author)}</span><span class="tag">⏱ ${esc(r.cookTime)}</span><span class="tag">${esc(r.servings)}</span></p>
+  ${v?`<p class="vl"><img class="vi" alt="影片截圖" src="https://img.youtube.com/vi/${v}/maxresdefault.jpg" onerror="this.onerror=null;this.src='https://img.youtube.com/vi/${v}/mqdefault.jpg'"><a href="https://www.youtube.com/watch?v=${v}" target="_blank" rel="noopener">▶ 觀看 YouTube 影片</a></p>`:''}
+  <p>${esc(r.coreFlavorSummary)}</p>`
+  +grp.map(([k,n])=>(ing[k]||[]).length?`<h3>${n}</h3><ul>`+ing[k].map(x=>`<li><b>${esc(x.name)}</b> ${esc(x.amount)} <span class="m">${esc(x.note)}</span></li>`).join('')+'</ul>':'').join('')
+  +'<h3>烹調步驟</h3><ol>'+(r.steps||[]).map(s=>`<li><b>${esc(s.title)}</b> <span class="m">${esc(s.duration)} ${esc(s.heat)}</span>${v&&s.seconds!=null?` <a href="https://www.youtube.com/watch?v=${v}&t=${Number(s.seconds)||0}s" target="_blank" rel="noopener">▶ ${esc(s.timestamp)}</a>`:''}<br>${esc(s.description)}</li>`).join('')+'</ol>'
+  +((r.chefTips||[]).length?'<h3>主廚小撇步</h3><ul>'+r.chefTips.map(t=>`<li>${esc(t)}</li>`).join('')+'</ul>':'');
+  $('#d').showModal();
+}
+function printRecipe(){
+  const pv=$('#pv');pv.innerHTML=$('#dc').innerHTML;
+  Promise.all([...pv.querySelectorAll('img')].map(i=>i.complete?0:new Promise(r=>{i.onload=i.onerror=r}))).then(()=>{
+    let pt=10;pv.style.fontSize=pt+'pt';
+    const max=188*96/25.4;
+    while(pv.offsetHeight>max&&pt>6.5){pt-=.5;pv.style.fontSize=pt+'pt'}
+    window.print();
+  });
+}
+addEventListener('afterprint',()=>{$('#pv').innerHTML=''});
+document.addEventListener('click',e=>{
+  const c=e.target.closest('.chip');if(c){F[c.dataset.k]=c.dataset.v;return draw()}
+  const k=e.target.closest('.card');if(k&&!e.target.closest('a'))show(k.dataset.i);
+  if(e.target.id==='d')e.target.close();
+});
+$('#q').addEventListener('input',draw);
+draw();
+</script></template>
+
 </body>
 </html>
