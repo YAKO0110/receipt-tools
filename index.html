@@ -337,6 +337,7 @@
           </div>
 
           <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="openBanquetModal()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">🍽️ 宴客菜單</button>
             <button type="button" onclick="openBrowsePage()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">📚 瀏覽網頁</button>
             <button type="button" onclick="exportBrowsePage()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">🌐 匯出網頁</button>
             <button type="button" onclick="syncNow()" class="px-2 py-1 rounded-md bg-white dark:bg-stone-700 border border-sage-200 dark:border-stone-600 font-semibold text-stone-600 dark:text-stone-200 hover:text-sage-700 cursor-pointer">🔄 立即同步</button>
@@ -1936,6 +1937,171 @@ ${tipsText}`;
       setTimeout(() => location.reload(), 600);
     }
 
+    // ---- 宴客菜單 ----
+    const BANQUET_TYPES = [['cold', '冷盤／開胃菜'], ['main', '主菜（肉類）'], ['seafood', '海鮮'], ['stirfry', '熱炒'], ['veg', '時蔬'], ['soup', '湯品'], ['staple', '主食'], ['dessert', '甜點／水果']];
+    const LS_BANQUET = 'chefnote_banquet_v1';
+    let banquetPick = null; // 目前展開挑選的種類 {t, cat}
+    let banquet = { name: '', date: '', guests: '', targets: { cold: 1, main: 1, seafood: 1, stirfry: 0, veg: 1, soup: 1, staple: 1, dessert: 1 }, items: {} };
+
+    function thumbHtml(r, cls = 'w-16 h-9 shrink-0') {
+      const v = extractYoutubeVideoId(r.youtubeUrl || '');
+      return v
+        ? `<img src="https://img.youtube.com/vi/${escapeHtml(v)}/mqdefault.jpg" loading="lazy" alt="" referrerpolicy="no-referrer" class="${cls} object-cover rounded-md bg-stone-200 dark:bg-stone-700" onerror="this.style.visibility='hidden'">`
+        : `<div class="${cls} rounded-md bg-stone-200 dark:bg-stone-700 flex items-center justify-center text-base">🍳</div>`;
+    }
+    function startBanquetPick(t) { banquetPick = { t, cat: '全部' }; renderBanquet(); }
+    function setBanquetPickCat(c) { if (banquetPick) { banquetPick.cat = c; renderBanquet(); } }
+    function closeBanquetPick() { banquetPick = null; renderBanquet(); }
+
+    function loadBanquet() {
+      const b = lsGet(LS_BANQUET, null);
+      if (b) banquet = { ...banquet, ...b, targets: { ...banquet.targets, ...(b.targets || {}) }, items: b.items || {} };
+    }
+    function saveBanquet() { lsSet(LS_BANQUET, banquet); }
+    function banquetRecipe(id) { return savedRecipesCache.find(r => r.id === id); }
+
+    function openBanquetModal() {
+      document.getElementById('banquet-name').value = banquet.name || '';
+      document.getElementById('banquet-date').value = banquet.date || '';
+      document.getElementById('banquet-guests').value = banquet.guests || '';
+      document.getElementById('banquet-print-recipes').checked = !!banquet.printRecipes;
+      banquetPick = null;
+      renderBanquet();
+      document.getElementById('banquet-modal').classList.remove('hidden');
+    }
+    function closeBanquetModal() { document.getElementById('banquet-modal').classList.add('hidden'); }
+
+    function updateBanquetMeta() {
+      banquet.name = document.getElementById('banquet-name').value;
+      banquet.date = document.getElementById('banquet-date').value;
+      banquet.guests = document.getElementById('banquet-guests').value;
+      banquet.printRecipes = document.getElementById('banquet-print-recipes').checked;
+      saveBanquet();
+    }
+
+    function banquetMissing() {
+      return BANQUET_TYPES.filter(([k]) => (banquet.targets[k] || 0) > (banquet.items[k] || []).length).map(([, l]) => l);
+    }
+
+    function renderBanquet() {
+      const box = document.getElementById('banquet-types');
+      box.innerHTML = BANQUET_TYPES.map(([k, label]) => {
+        const ids = banquet.items[k] || [];
+        const target = banquet.targets[k] || 0;
+        const chosen = ids.map(id => {
+          const r = banquetRecipe(id);
+          return `<li class="flex items-center gap-2 text-xs">
+            ${r ? `<button type="button" data-v="${escapeHtml(id)}" onclick="openBanquetRecipe(this.dataset.v)" class="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer">${thumbHtml(r)}<span class="min-w-0"><span class="block font-semibold truncate">${escapeHtml(r.title)}</span><span class="text-stone-400">${escapeHtml(r.author || '')}・${escapeHtml(r.category || '')}</span></span></button>`
+                : '<span class="flex-1 text-stone-400">（不在目前空間或已刪除）</span>'}
+            <button type="button" data-t="${k}" data-v="${escapeHtml(id)}" onclick="removeBanquetItem(this.dataset.t,this.dataset.v)" class="text-stone-400 hover:text-rose-600 text-base px-1 cursor-pointer">×</button>
+          </li>`;
+        }).join('');
+        let picker;
+        if (banquetPick && banquetPick.t === k) {
+          const cands = savedRecipesCache.filter(r => !ids.includes(r.id));
+          const cats = ['全部', ...new Set(cands.map(r => r.category || '未分類'))];
+          const shown = cands.filter(r => banquetPick.cat === '全部' || (r.category || '未分類') === banquetPick.cat);
+          picker = `<div class="rounded-lg bg-stone-50 dark:bg-stone-900/40 p-2 space-y-2">
+            <div class="flex flex-wrap gap-1.5">${cats.map(c => `<button type="button" data-v="${escapeHtml(c)}" onclick="setBanquetPickCat(this.dataset.v)" class="px-2.5 py-0.5 rounded-full text-[11px] border cursor-pointer ${banquetPick.cat === c ? 'bg-sage-600 text-white border-sage-600' : 'border-stone-200 dark:border-stone-600'}">${escapeHtml(c)}</button>`).join('')}</div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto">${shown.map(r => `<button type="button" data-t="${k}" data-v="${escapeHtml(r.id)}" onclick="addBanquetItem(this.dataset.t,this.dataset.v)" class="text-left rounded-lg border border-stone-200 dark:border-stone-700 overflow-hidden hover:border-sage-500 cursor-pointer">${thumbHtml(r, 'w-full aspect-video')}<span class="block p-1.5 text-[11px] font-semibold line-clamp-2">${escapeHtml(r.title)}</span></button>`).join('') || '<p class="col-span-full text-xs text-stone-400 py-3 text-center">這個種類沒有可加入的食譜</p>'}</div>
+            <button type="button" onclick="closeBanquetPick()" class="text-xs text-sage-700 font-semibold cursor-pointer">完成</button>
+          </div>`;
+        } else {
+          picker = `<button type="button" data-t="${k}" onclick="startBanquetPick(this.dataset.t)" class="w-full px-2 py-1.5 rounded-lg border border-dashed border-stone-300 dark:border-stone-600 text-xs text-stone-500 hover:text-sage-700 cursor-pointer">＋ 從食譜庫挑選（可依種類篩選、看截圖）</button>`;
+        }
+        const status = target > 0 ? (ids.length >= target ? '✅ 已足夠' : `還缺 ${target - ids.length} 道`) : '';
+        return `<div class="rounded-xl border border-stone-200 dark:border-stone-700 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-bold">${label}</span>
+            <span class="flex items-center gap-2 text-xs text-stone-500">${status}
+              需要 <input type="number" min="0" max="9" value="${target}" data-t="${k}" onchange="setBanquetTarget(this.dataset.t,this.value)" class="w-12 px-1 py-0.5 rounded border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-700 text-center"> 道</span>
+          </div>
+          ${chosen ? `<ul class="space-y-1">${chosen}</ul>` : ''}
+          ${picker}
+        </div>`;
+      }).join('');
+      const total = Object.values(banquet.items).reduce((n, a) => n + a.length, 0);
+      const miss = banquetMissing();
+      document.getElementById('banquet-summary').textContent = `已選 ${total} 道｜` + (miss.length ? `尚缺：${miss.join('、')}` : '菜色種類已齊全');
+    }
+
+    function setBanquetTarget(k, v) { banquet.targets[k] = Math.max(0, Math.min(9, parseInt(v, 10) || 0)); saveBanquet(); renderBanquet(); }
+    function addBanquetItem(k, id) {
+      if (!id) return;
+      const arr = banquet.items[k] || (banquet.items[k] = []);
+      if (!arr.includes(id)) arr.push(id);
+      saveBanquet(); renderBanquet();
+    }
+    function removeBanquetItem(k, id) { banquet.items[k] = (banquet.items[k] || []).filter(x => x !== id); saveBanquet(); renderBanquet(); }
+    function openBanquetRecipe(id) { closeBanquetModal(); loadSavedRecipeById(id, true); }
+    function clearBanquet() {
+      if (deleteArmed !== 'banquet') {
+        deleteArmed = 'banquet'; clearTimeout(deleteTimer);
+        deleteTimer = setTimeout(() => { deleteArmed = null; }, 3000);
+        return showToast('再按一次「清空菜單」即可確認', 'warning');
+      }
+      deleteArmed = null;
+      banquet.items = {}; saveBanquet(); renderBanquet();
+    }
+
+    function copyBanquetText() {
+      const head = [banquet.name || '宴客菜單', banquet.date, banquet.guests ? `${banquet.guests} 人` : ''].filter(Boolean).join('｜');
+      const lines = [head, ''];
+      BANQUET_TYPES.forEach(([k, label]) => {
+        const names = (banquet.items[k] || []).map(id => banquetRecipe(id)).filter(Boolean).map(r => r.title);
+        if (names.length) lines.push(`【${label}】`, ...names.map(n => `・${n}`), '');
+      });
+      const miss = banquetMissing();
+      if (miss.length) lines.push(`尚缺：${miss.join('、')}`);
+      const text = lines.join('\n').trim();
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(() => showToast('已複製宴客菜單', 'success')).catch(() => showToast('複製失敗，請手動選取', 'error'));
+      } else {
+        showToast('此環境無法自動複製（需 https 或 localhost）', 'warning');
+      }
+    }
+
+    function banquetRecipePrintHtml(r) {
+      const e = v => escapeHtml(v == null ? '' : v);
+      const ing = r.ingredients || {};
+      const ingHtml = [['main', '主食材'], ['aromatics', '辛香料與配料'], ['sauce', '醬料與調味']]
+        .filter(([k]) => (ing[k] || []).length)
+        .map(([k, n]) => `<h4>${n}</h4><ul>${ing[k].map(x => `<li><b>${e(x.name)}</b> ${e(x.amount)}${x.note ? ` <small>${e(x.note)}</small>` : ''}</li>`).join('')}</ul>`).join('');
+      const steps = (r.steps || []).map(st => `<li><b>${e(st.title)}</b> <small>${e(st.duration)} ${e(st.heat)}</small><br>${e(st.description)}</li>`).join('');
+      const tips = (r.chefTips || []).length ? `<h4>主廚小撇步</h4><ul>${r.chefTips.map(t => `<li>${e(t)}</li>`).join('')}</ul>` : '';
+      const meta = [r.author, r.category, r.cookTime, r.servings].filter(Boolean).map(e).join('・');
+      return `<section class="bp-rec"><h2>${e(r.title)}<span>${meta}</span></h2><div class="bp-cols"><div>${thumbHtml(r, 'bp-rth').replace(' loading="lazy"', '')}${ingHtml}</div><div><h4 style="margin-top:0">烹調步驟</h4><ol>${steps}</ol>${tips}</div></div></section>`;
+    }
+
+    function printBanquet() {
+      const secs = BANQUET_TYPES.map(([k, label]) => {
+        const rs = (banquet.items[k] || []).map(id => banquetRecipe(id)).filter(Boolean);
+        if (!rs.length) return '';
+        return `<section class="bp-sec"><h2>${label}<span>${rs.length} 道</span></h2><div class="bp-grid">${rs.map(r =>
+          `<div class="bp-item"><div class="bp-box"></div>${thumbHtml(r, 'bp-th').replace(' loading="lazy"', '')}<div class="bp-tx"><b>${escapeHtml(r.title)}</b><small>${escapeHtml(r.author || '')}${r.category ? '・' + escapeHtml(r.category) : ''}</small><small>${escapeHtml(r.cookTime || '')}${r.servings ? ' • ' + escapeHtml(r.servings) : ''}</small></div></div>`
+        ).join('')}</div></section>`;
+      }).join('');
+      if (!secs) return showToast('菜單還沒有選任何菜色', 'warning');
+      const total = Object.values(banquet.items).reduce((n, a) => n + a.filter(id => banquetRecipe(id)).length, 0);
+      const meta = [banquet.date, banquet.guests ? `${banquet.guests} 人` : '', `共 ${total} 道`].filter(Boolean).join('｜');
+      const miss = banquetMissing();
+      let recipesHtml = '';
+      if (banquet.printRecipes) {
+        const seen = new Set();
+        recipesHtml = BANQUET_TYPES.flatMap(([k]) => banquet.items[k] || [])
+          .filter(id => !seen.has(id) && seen.add(id))
+          .map(id => banquetRecipe(id)).filter(Boolean)
+          .map(r => banquetRecipePrintHtml(r)).join('');
+      }
+      const box = document.getElementById('banquet-print');
+      box.innerHTML = `<h1>${escapeHtml(banquet.name || '宴客菜單')}</h1><p class="bp-meta">${escapeHtml(meta)}</p>${secs}${miss.length ? `<p class="bp-miss">尚缺：${escapeHtml(miss.join('、'))}</p>` : ''}${recipesHtml}`;
+      Promise.all([...box.querySelectorAll('img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => {
+        document.body.classList.add('printing-banquet');
+        window.print();
+      });
+    }
+    window.addEventListener('afterprint', () => document.body.classList.remove('printing-banquet'));
+
     function buildBrowseHtml() {
       const list = savedRecipesCache.filter(r => !r.isSample);
       if (!list.length) { showToast('食譜庫目前沒有可瀏覽的食譜', 'warning'); return null; }
@@ -2550,6 +2716,19 @@ ${tipsText}`;
       removeEditTipRow,
       updateEditFlavorLabel,
       syncNow,
+      openBanquetModal,
+      startBanquetPick,
+      setBanquetPickCat,
+      closeBanquetPick,
+      closeBanquetModal,
+      updateBanquetMeta,
+      setBanquetTarget,
+      addBanquetItem,
+      removeBanquetItem,
+      openBanquetRecipe,
+      clearBanquet,
+      copyBanquetText,
+      printBanquet,
       openBrowsePage,
       exportBrowsePage,
       disconnectCloud,
@@ -2559,11 +2738,63 @@ ${tipsText}`;
 
     initLocalSettings();
     loadLocalLibrary();
+    loadBanquet();
     loadSampleRecipe(false);
     initCloudStorage();
     window.addEventListener('online', () => { cloudReady ? flushPending() : initCloudStorage(); });
     window.addEventListener('offline', updateSyncStatus);
   </script>
+<div id="banquet-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+  <div class="bg-white dark:bg-stone-800 rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 space-y-3 text-stone-800 dark:text-stone-100">
+    <div class="flex items-center justify-between">
+      <h2 class="font-bold">🍽️ 宴客菜單規劃</h2>
+      <button type="button" onclick="closeBanquetModal()" class="text-xl leading-none px-2 cursor-pointer">×</button>
+    </div>
+    <div class="grid grid-cols-3 gap-2">
+      <input id="banquet-name" oninput="updateBanquetMeta()" placeholder="宴會名稱（例：中秋聚餐）" class="col-span-3 px-2 py-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-700 text-sm">
+      <input id="banquet-date" type="date" oninput="updateBanquetMeta()" class="col-span-2 px-2 py-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-700 text-sm">
+      <input id="banquet-guests" type="number" min="1" oninput="updateBanquetMeta()" placeholder="人數" class="px-2 py-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-700 text-sm">
+    </div>
+    <div id="banquet-summary" class="text-xs font-semibold text-sage-700 dark:text-sage-300"></div>
+    <div id="banquet-types" class="space-y-2"></div>
+    <label class="flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" id="banquet-print-recipes" onchange="updateBanquetMeta()" class="rounded"> 列印時同時附上每道菜的食譜（食材與步驟，每道菜另起一頁）</label>
+    <div class="flex justify-between items-center gap-2 pt-1">
+      <button type="button" onclick="clearBanquet()" class="px-3 py-1.5 rounded-lg text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-stone-700 cursor-pointer">清空菜單</button>
+      <span class="flex gap-2"><button type="button" onclick="printBanquet()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-stone-800 dark:bg-stone-100 text-white dark:text-stone-900 cursor-pointer">🖨️ 列印 / 預覽</button>
+      <button type="button" onclick="copyBanquetText()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sage-600 text-white hover:bg-sage-700 cursor-pointer">📋 複製菜單文字</button></span>
+    </div>
+    <p class="text-[11px] text-stone-400">菜單只存在這個瀏覽器，不會上傳雲端。</p>
+  </div>
+</div>
+<style id="banquet-print-css">
+#banquet-print{position:absolute;left:-99999px;top:0;width:190mm;background:#fff;color:#1c1917;font-size:10.5pt;line-height:1.4}
+#banquet-print h1{font-size:20pt;font-weight:700;margin:0 0 2mm;text-align:center}
+#banquet-print .bp-meta{text-align:center;color:#57534e;margin:0 0 6mm}
+#banquet-print h2{display:flex;justify-content:space-between;align-items:baseline;font-size:12pt;font-weight:700;margin:0 0 3mm;padding-bottom:1mm;border-bottom:1.5px solid #1c1917}
+#banquet-print h2 span{font-size:9pt;font-weight:400;color:#57534e}
+#banquet-print .bp-sec{break-inside:avoid;margin-bottom:6mm}
+#banquet-print .bp-grid{display:grid;grid-template-columns:1fr 1fr;gap:3mm 6mm}
+#banquet-print .bp-item{display:flex;gap:2.5mm;align-items:center;break-inside:avoid}
+#banquet-print .bp-box{width:4mm;height:4mm;border:1px solid #1c1917;border-radius:1mm;flex:none}
+#banquet-print .bp-th{width:30mm;height:17mm;flex:none}
+#banquet-print .bp-tx{display:flex;flex-direction:column;min-width:0}
+#banquet-print .bp-tx small{color:#57534e;font-size:8.5pt}
+#banquet-print .bp-miss{margin-top:4mm;font-size:9pt;color:#57534e}
+#banquet-print .bp-rec{break-before:page}
+#banquet-print .bp-cols{display:grid;grid-template-columns:1fr 2fr;gap:6mm}
+#banquet-print .bp-rth{width:100%;aspect-ratio:16/9;margin-bottom:3mm}
+#banquet-print h4{font-size:10pt;font-weight:700;margin:3mm 0 1mm;border-left:2px solid #1c1917;padding-left:2mm}
+#banquet-print ul{list-style:disc;margin:0;padding-left:5mm}
+#banquet-print ol{list-style:decimal;margin:0;padding-left:5mm}
+#banquet-print li{margin:1mm 0;break-inside:avoid}
+#banquet-print li small{color:#57534e}
+@media print{
+  html:has(body.printing-banquet){background:#fff!important}
+  body.printing-banquet>*:not(#banquet-print){display:none!important}
+  body.printing-banquet #banquet-print{position:static;width:auto}
+}
+</style>
+<div id="banquet-print"></div>
 <template id="browse-tpl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChefNote 食譜瀏覽</title>
 <style>
 :root{--bg:#faf7f2;--fg:#2b2622;--card:#fff;--mut:#8a8178;--bd:#e8e1d6;--ac:#c4623f}
